@@ -141,23 +141,23 @@ const KPCAT = {
   async sendAll(opts) {
     const dry = !!(opts && opts.dryRun);
     const say = (opts && opts.onStatus) || function () {};
-    if (this.busy) { say('⏳ กำลังส่งอยู่ / läuft schon…'); return { ok: false, reason: 'busy' }; }
-    if (!kpLineChatOpen()) { say('⚠ เปิดแชทก่อน / erst einen Chat öffnen'); return { ok: false, reason: 'no_chat' }; }
+    if (this.busy) { say('⏳ กำลังส่งอยู่ / already sending…'); return { ok: false, reason: 'busy' }; }
+    if (!kpLineChatOpen()) { say('⚠ เปิดแชทก่อน / open a chat first'); return { ok: false, reason: 'no_chat' }; }
 
     let data;
     try { data = await this.catalog(); }
-    catch (e) { say('⚠ โหลดรายการสินค้าไม่ได้ / Katalog nicht erreichbar (' + e.message + ')'); return { ok: false, reason: e.message }; }
+    catch (e) { say('⚠ โหลดรายการสินค้าไม่ได้ / product list unavailable (' + e.message + ')'); return { ok: false, reason: e.message }; }
 
     const pick = (opts && opts.codes && opts.codes.length) ? new Set(opts.codes) : null;
     const items = pick ? data.items.filter(i => pick.has(i.code)) : data.items;
-    if (!items.length) { say('⚠ ยังไม่ได้เลือกสินค้า / nichts ausgewählt'); return { ok: false, reason: 'nothing_selected' }; }
+    if (!items.length) { say('⚠ ยังไม่ได้เลือกสินค้า / nothing selected'); return { ok: false, reason: 'nothing_selected' }; }
 
     const batches = Math.ceil(items.length / this.BATCH);
-    const who = kpLineChatName() || 'diesen Chat';
+    const who = kpLineChatName() || 'this chat';
     if (!dry && !confirm(
       'ส่งรูปสินค้า ' + items.length + ' รูป ให้ ' + who + ' ไหม?\n'
       + batches + ' ข้อความ (ข้อความละไม่เกิน ' + this.BATCH + ' รูป)\n\n'
-      + 'ระหว่างส่ง อย่าเปลี่ยนแชท / während des Versands den Chat nicht wechseln.'))
+      + 'ระหว่างส่ง อย่าเปลี่ยนแชท / do not switch chats while sending.'))
       return { ok: false, reason: 'cancelled' };
 
     this.busy = true;
@@ -184,7 +184,7 @@ const KPCAT = {
           const n = kpLineDialogCount(dlg);
           const c = kpLineDialogButton(dlg, 'cancel'); if (c) c.click();
           input.value = '';
-          say('🧪 ทดสอบ: ' + n + '/' + files.length + ' รูปเข้าไดอะล็อก — ยกเลิกแล้ว / nichts gesendet');
+          say('🧪 ทดสอบ: ' + n + '/' + files.length + ' รูปเข้าไดอะล็อก — ยกเลิกแล้ว / nothing sent');
           return { ok: true, dry: true, attached: n, missing };
         }
 
@@ -198,16 +198,16 @@ const KPCAT = {
         // Senden wird dagegen NIE wiederholt, siehe sendBatch.)
         for (let a = 1; a <= 2 && !r.ok && this.throttled(r); a++) {
           const wait = a * 20;
-          say('⏸ LINE จำกัดการส่งชั่วคราว รอ ' + wait + ' วิ… / LINE bremst, warte ' + wait + ' s');
+          say('⏸ LINE จำกัดการส่งชั่วคราว รอ ' + wait + ' วิ… / LINE limit, waiting ' + wait + ' s');
           await this.sleep(wait * 1000);
           r = await this.sendBatch(files);
         }
 
         if (!r.ok) {
           const why = r.reason === 'refused' ? r.text
-                    : r.reason === 'count_mismatch' ? ('LINE nahm nur ' + r.n + '/' + r.want)
+                    : r.reason === 'count_mismatch' ? ('LINE took only ' + r.n + '/' + r.want)
                     : r.reason;
-          say('⚠ ชุดที่ ' + (b + 1) + ' ส่งไม่ออก / Schub ' + (b + 1) + ' fehlgeschlagen: ' + why);
+          say('⚠ ชุดที่ ' + (b + 1) + ' ส่งไม่ออก / batch ' + (b + 1) + ' failed: ' + why);
           return { ok: false, reason: r.reason, sent, missing };
         }
         if (r.unverified) unverified++;
@@ -217,9 +217,9 @@ const KPCAT = {
       }
     } finally { this.busy = false; }
 
-    say('✅ เสร็จ / fertig: ' + sent + ' รูป · ' + msgs + ' ข้อความ'
-      + (unverified ? ' · ⚠ ' + unverified + ' ชุดยังไม่เห็นในแชท / im Verlauf nicht bestätigt' : '')
-      + (missing.length ? ' · ⚠ ยังไม่มีรูป / ohne Foto: ' + missing.join(', ') : ''));
+    say('✅ เสร็จ / done: ' + sent + ' รูป · ' + msgs + ' ข้อความ'
+      + (unverified ? ' · ⚠ ' + unverified + ' ชุดยังไม่เห็นในแชท / not confirmed in chat' : '')
+      + (missing.length ? ' · ⚠ ยังไม่มีรูป / no photo: ' + missing.join(', ') : ''));
     return { ok: true, sent, msgs, missing, unverified };
   }
 };

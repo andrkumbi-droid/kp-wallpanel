@@ -33,10 +33,10 @@ const KPUI = {
       </div>
       <div class="kp-body">
         <div class="kp-sec kp-cat">
-          <button id="kp-sendall" class="kp-btn kp-primary">📦 ส่งรูปสินค้า / senden</button>
+          <button id="kp-sendall" class="kp-btn kp-primary">📦 ส่งรูปสินค้า / send</button>
           <div class="kp-pickbar">
-            <button id="kp-all" class="kp-link">ทั้งหมด / alle</button>
-            <button id="kp-none" class="kp-link">ไม่เลือก / keine</button>
+            <button id="kp-all" class="kp-link">ทั้งหมด / all</button>
+            <button id="kp-none" class="kp-link">ไม่เลือก / none</button>
             <span id="kp-cat-count"></span>
           </div>
           <div class="kp-filters" id="kp-filters"></div>
@@ -59,7 +59,7 @@ const KPUI = {
     const info = this.root.querySelector('#kp-cat-info');
     let d;
     try { d = await KPCAT.catalog(); }
-    catch (e) { info.textContent = '⚠ โหลดรายการสินค้าไม่ได้ / Katalog nicht erreichbar (' + e.message + ')'; return; }
+    catch (e) { info.textContent = '⚠ โหลดรายการสินค้าไม่ได้ / product list unavailable (' + e.message + ')'; return; }
     this.items = d.items;
     this.profiles = d.profiles || {};
     this.sel = new Set(this.items.map(i => i.code));
@@ -103,7 +103,7 @@ const KPUI = {
       if (m && mats.indexOf(m) < 0) mats.push(m);
       if (i.profile && profs.indexOf(i.profile) < 0) profs.push(i.profile);
     });
-    const chips = [{ label: 'ทั้งหมด / alle', sub: '', test: () => true }];
+    const chips = [{ label: 'ทั้งหมด / all', sub: '', test: () => true }];
     // ACC = die Kantenprofile; die haben ihren eigenen Rillen-Knopf („ขอบ L · H · U").
     const pmats = mats.filter(m => m !== 'ACC');
     if (pmats.length > 1) pmats.forEach(m => chips.push({
@@ -176,7 +176,7 @@ const KPUI = {
     const total = this.items.length;
     this.root.querySelector('#kp-cat-count').textContent = n + '/' + total + ' · ' + Math.ceil(n / KPCAT.BATCH) + ' ข้อความ';
     const btn = this.root.querySelector('#kp-sendall');
-    btn.textContent = '📦 ส่งรูปสินค้า ' + n + ' รูป / senden';
+    btn.textContent = '📦 ส่งรูปสินค้า ' + n + ' รูป / send';
     btn.disabled = !n;
     this.syncChips();
   },

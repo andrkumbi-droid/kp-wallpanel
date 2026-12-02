@@ -218,23 +218,23 @@ const KPCAT = {
   async sendAll(opts) {
     const dry = !!(opts && opts.dryRun);
     const say = (opts && opts.onStatus) || function () {};
-    if (this.busy) { say('⏳ กำลังส่งอยู่ / läuft schon…'); return { ok: false, reason: 'busy' }; }
+    if (this.busy) { say('⏳ กำลังส่งอยู่ / already sending…'); return { ok: false, reason: 'busy' }; }
 
     let data;
     try { data = await this.catalog(); }
-    catch (e) { say('⚠ โหลดรายการสินค้าไม่ได้ / Katalog nicht erreichbar (' + e.message + ')'); return { ok: false, reason: e.message }; }
+    catch (e) { say('⚠ โหลดรายการสินค้าไม่ได้ / product list unavailable (' + e.message + ')'); return { ok: false, reason: e.message }; }
 
     // Auswahl aus dem Panel: leer/fehlend = alles, was lieferbar ist.
     const pick = (opts && opts.codes && opts.codes.length) ? new Set(opts.codes) : null;
     const items = pick ? data.items.filter(i => pick.has(i.code)) : data.items;
-    if (!items.length) { say('⚠ ยังไม่ได้เลือกสินค้า / nichts ausgewählt'); return { ok: false, reason: 'nothing_selected' }; }
+    if (!items.length) { say('⚠ ยังไม่ได้เลือกสินค้า / nothing selected'); return { ok: false, reason: 'nothing_selected' }; }
     const batches = Math.ceil(items.length / this.BATCH);
-    const who = kpCustomerName() || 'diesen Chat';
+    const who = kpCustomerName() || 'this chat';
     if (!dry && !confirm(
       'ส่งรูปสินค้า ' + items.length + ' รูป ให้ ' + who + ' ไหม?\n'
       + batches + ' ข้อความ (ข้อความละไม่เกิน ' + this.BATCH + ' รูป) ใช้เวลาราว '
       + Math.ceil(batches * (this.GAP_MS + 5000) / 1000) + ' วินาที\n\n'
-      + 'ระหว่างส่ง อย่าเปลี่ยนแชท / während des Versands den Chat nicht wechseln.'))
+      + 'ระหว่างส่ง อย่าเปลี่ยนแชท / do not switch chats while sending.'))
       return { ok: false, reason: 'cancelled' };
 
     this.busy = true;
@@ -253,14 +253,14 @@ const KPCAT = {
 
         say('📎 ชุดที่ ' + (b + 1) + '/' + batches + ' — ใส่ ' + files.length + ' รูป…');
         const got = await this.attachAny(files);
-        if (!got) { say('⚠ ใส่รูปไม่สำเร็จ / Bilder nicht übernommen (input·paste·drop)'); return { ok: false, reason: 'attach_failed', sent, missing }; }
+        if (!got) { say('⚠ ใส่รูปไม่สำเร็จ / photos not attached (input·paste·drop)'); return { ok: false, reason: 'attach_failed', sent, missing }; }
         const how = got.how, n = got.n;
         if (got.partial) {
-          say('⚠ ใส่รูปได้แค่ ' + n + '/' + files.length + ' (' + how + ') — ลบรูปในช่องแล้วเริ่มใหม่ / Feld leeren und neu starten');
+          say('⚠ ใส่รูปได้แค่ ' + n + '/' + files.length + ' (' + how + ') — ลบรูปในช่องแล้วเริ่มใหม่ / clear the box and start again');
           return { ok: false, reason: 'attach_partial', how, n, sent, missing };
         }
 
-        if (dry) { say('🧪 ทดสอบ: ' + n + ' รูปอยู่ในช่องแล้ว (' + how + ') — ยังไม่ได้ส่ง / nichts gesendet'); return { ok: true, dry: true, attached: n, how, missing }; }
+        if (dry) { say('🧪 ทดสอบ: ' + n + ' รูปอยู่ในช่องแล้ว (' + how + ') — ยังไม่ได้ส่ง / nothing sent'); return { ok: true, dry: true, attached: n, how, missing }; }
 
         say('⏳ ชุดที่ ' + (b + 1) + '/' + batches + ' — รออัปโหลด / Upload…');
         await this.waitUploads(files.length);
@@ -269,7 +269,7 @@ const KPCAT = {
         try { console.log('[KP] ชุด ' + (b + 1) + ':', got.names.join(' ')); } catch (e) { /* egal */ }
         const sendWay = await this.sendAndWait(got.names);
         if (sendWay && sendWay.failed) {
-          say('⚠ ชุดที่ ' + (b + 1) + ' ส่งไม่ออก (' + sendWay.tried + ') — กดส่งเองแล้วเริ่มใหม่ / von Hand senden');
+          say('⚠ ชุดที่ ' + (b + 1) + ' ส่งไม่ออก (' + sendWay.tried + ') — กดส่งเองแล้วเริ่มใหม่ / press send yourself');
           return { ok: false, reason: 'send_failed', tried: sendWay.tried, sent, missing };
         }
         sent += n; msgs++;
@@ -278,8 +278,8 @@ const KPCAT = {
       }
     } finally { this.busy = false; }
 
-    say('✅ เสร็จ / fertig: ' + sent + ' รูป · ' + msgs + ' ข้อความ'
-      + (missing.length ? ' · ⚠ ยังไม่มีรูป / ohne Foto: ' + missing.join(', ') : ''));
+    say('✅ เสร็จ / done: ' + sent + ' รูป · ' + msgs + ' ข้อความ'
+      + (missing.length ? ' · ⚠ ยังไม่มีรูป / no photo: ' + missing.join(', ') : ''));
     return { ok: true, sent, msgs, missing };
   }
 };
