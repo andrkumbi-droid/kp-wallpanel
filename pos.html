@@ -1209,7 +1209,7 @@ input:focus,select:focus,textarea:focus{ border-color:var(--gold3); box-shadow:0
    payFeed, orderPhotos, auditLog, pushQueue) so office/warehouse/kiosk
    pick everything up without changes. Season-scoped via PDB (v2/).
    ═══════════════════════════════════════════════════════════════════════ */
-var POS_BUILD='pos-1.7.1';
+var POS_BUILD='pos-1.7.2';
 document.getElementById('pos-ver').textContent=POS_BUILD;
 try{ document.getElementById('hist-ver').textContent=POS_BUILD; }catch(e){}
 var KP_DEV_ID='pos'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
@@ -3491,27 +3491,52 @@ function _posOpenUrlTab(){
    Same source as the office Customers tab: the orders themselves, keyed by
    phone number. Nothing extra is stored — which is exactly why a POS sale
    needs a phone number to ever show up there.
-   The orders are fetched once, on the first lookup, and kept for the session:
-   ~2 MB is too much to carry on every boot but fine to ask for when someone
-   actually wants to know what a customer bought last time. */
-var _custOrders=null, _custLoading=false;
+   The orders are fetched on the first lookup, not on every boot (~8 MB by
+   12/2026), and kept — but only for CUST_TTL: the shop tablet stays logged in
+   for days (Amy), and a list fetched on Monday does not know Tuesday's
+   customers. A fetch that never answers (tablet asleep, Wi-Fi gone in the
+   middle of 8 MB) used to leave _custLoading stuck at true, so every later
+   search silently returned nothing until the page was reloaded. Now it gives
+   up after CUST_WAIT, says so, and the next search simply tries again. */
+var _custOrders=null, _custLoading=false, _custAt=0, _custTry=0, _custTimer=null;
+var CUST_TTL=10*60*1000, CUST_WAIT=60*1000;
 function posCustOpen(){
   $('cust-q').value=''; $('cust-res').innerHTML='';
   posGo('cust');
-  if(!_custOrders && !_custLoading) posCustLoad();
+  posCustFresh();
 }
 function posCustClose(){ posGo(me?'shop':'login'); }
+// (re)load when there is no list yet or it is older than CUST_TTL; an old list
+// keeps answering meanwhile, so a refresh never blanks the screen
+function posCustFresh(){
+  if(_custLoading) return;
+  if(!_custOrders || Date.now()-_custAt>CUST_TTL) posCustLoad();
+}
+function posCustLoadingMsg(){
+  return '<div style="text-align:center;color:var(--text2);padding:26px">กำลังโหลดประวัติลูกค้า… / loading customer history…</div>';
+}
 function posCustLoad(cb){
   _custLoading=true;
-  $('cust-res').innerHTML='<div style="text-align:center;color:var(--text2);padding:26px">กำลังโหลดประวัติลูกค้า… / loading customer history…</div>';
+  var my=++_custTry;
+  if(!_custOrders) $('cust-res').innerHTML=posCustLoadingMsg();
+  clearTimeout(_custTimer);
+  _custTimer=setTimeout(function(){
+    if(my!==_custTry || !_custLoading) return;
+    _custLoading=false;                       // a late answer is still taken below
+    if(!_custOrders) $('cust-res').innerHTML='<div style="text-align:center;color:var(--red);padding:26px;line-height:1.7">โหลดไม่สำเร็จ — เช็คอินเทอร์เน็ต / could not load, check the internet'
+      +'<br><button class="btn btn-ghost press" style="margin-top:10px;min-height:46px" onclick="posCustLoad()">↻ ลองใหม่ / try again</button></div>';
+  }, CUST_WAIT);
   PDB.ref('orders').once('value', function(s){
     var v=s.val()||{};
-    _custOrders=Object.keys(v).map(function(k){ return v[k]; }).filter(Boolean);
-    _custLoading=false;
-    if(cb) cb(); else posCustSearch();
+    _custOrders=Object.keys(v).map(function(k){ var o=v[k]; if(o&&!o.id) o.id=k; return o; }).filter(Boolean);
+    _custAt=Date.now();
+    if(my===_custTry){ _custLoading=false; clearTimeout(_custTimer); }
+    if(cb) cb(); else if($('scr-cust') && $('scr-cust').classList.contains('on')) posCustSearch();
   }, function(){
-    _custLoading=false;
-    $('cust-res').innerHTML='<div style="text-align:center;color:var(--red);padding:26px">โหลดไม่สำเร็จ ลองใหม่ / could not load</div>';
+    if(my!==_custTry) return;
+    _custLoading=false; clearTimeout(_custTimer);
+    if(!_custOrders) $('cust-res').innerHTML='<div style="text-align:center;color:var(--red);padding:26px;line-height:1.7">โหลดไม่สำเร็จ / could not load'
+      +'<br><button class="btn btn-ghost press" style="margin-top:10px;min-height:46px" onclick="posCustLoad()">↻ ลองใหม่ / try again</button></div>';
   });
 }
 function normPhoneP(p){ return String(p||'').replace(/\D/g,''); }
@@ -3519,7 +3544,9 @@ function posCustSearch(){
   var q=normPhoneP($('cust-q').value);
   var el=$('cust-res');
   if(q.length<4){ el.innerHTML='<div style="text-align:center;color:var(--text2);padding:26px">พิมพ์อย่างน้อย 4 ตัว / type at least 4 digits</div>'; return; }
-  if(!_custOrders){ if(!_custLoading) posCustLoad(); return; }
+  // no list yet: say that we are loading (it searches by itself once the list is in)
+  if(!_custOrders){ el.innerHTML=posCustLoadingMsg(); if(!_custLoading) posCustLoad(); return; }
+  posCustFresh();
   // group the matching orders by phone — one card per customer
   var by={};
   _custOrders.forEach(function(o){
@@ -3534,6 +3561,9 @@ function posCustSearch(){
   var list=Object.keys(by).map(function(k){ return by[k]; })
     .sort(function(a,b){ return (b.last||'').localeCompare(a.last||''); });
   if(!list.length){
+    // the old list does not know this number, a newer one is on its way: wait for it
+    // instead of calling a regular customer "new" (it searches again once loaded)
+    if(_custLoading){ el.innerHTML=posCustLoadingMsg(); return; }
     el.innerHTML='<div style="text-align:center;color:var(--text2);padding:26px;line-height:1.7">ไม่พบลูกค้าเบอร์นี้ / no customer with this number<br><small>ลูกค้าใหม่ — ขายได้ตามปกติ / a new customer, just sell as usual</small></div>';
     return;
   }
@@ -3785,6 +3815,7 @@ function posHistOld(){
   PDB.ref('orders').once('value', function(s){
     var v=s.val()||{};
     _custOrders=Object.keys(v).map(function(k){ var o=v[k]; if(o&&!o.id) o.id=k; return o; }).filter(Boolean);
+    _custAt=Date.now();
     use(_custOrders);
   }, function(){
     if(btn){ btn.disabled=false; btn.textContent='📂 โหลดออเดอร์เก่า / load older orders'; }
