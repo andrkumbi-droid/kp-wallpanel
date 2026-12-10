@@ -1043,6 +1043,7 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
         // Record the remote snapshot so syncOrders() only pushes THIS device's own deltas
         // (see syncOrders) — this is what stops a stale client clobbering others' changes.
         try{ _ordSnap = {}; orders.forEach(function(o){ _ordSnap[_ordKey(o)] = JSON.stringify(o); }); }catch(e){}
+        try{ ofRenumHeal(); }catch(e){}   // old number written back by a stale device → out again
         // Safeguard: keep each order's stored total in sync with its line items.
         // If total drifted (e.g. items removed without recalc), fix it from the
         // items. Skips orders with no priced items so imported totals stay intact.
@@ -3525,8 +3526,9 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
        fix it here; typing one suggests the matching zone, same mapping as New Order. -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
     <div><label class="fl">Province / จังหวัด</label><input type="text" id="em-province" placeholder="e.g. อุบลราชธานี" onchange="emProvinceAutoZone()" onblur="emProvinceAutoZone()"></div>
-    <div><label class="fl">Zone / โซน</label><select id="em-zone"><option value="">—</option><option>Bangkok</option><option>Northern</option><option>Northeastern</option><option>Eastern</option><option>Southern</option><option>Instore</option></select></div>
+    <div><label class="fl">Zone / โซน</label><select id="em-zone" onchange="emRenumHint()"><option value="">—</option><option>Bangkok</option><option>Northern</option><option>Northeastern</option><option>Eastern</option><option>Southern</option><option>Instore</option></select></div>
   </div>
+  <div id="em-renum" style="display:none;margin-top:6px;padding:8px 10px;border-radius:var(--rs);background:#fff7ed;border:1.5px solid #fdba74;color:#9a3412;font-size:13px"></div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
     <div><label class="fl">Contact / ช่องทางติดต่อ</label><input type="text" id="em-contact"></div>
     <div><label class="fl">Delivery round / รอบจัดส่ง</label><input type="text" id="em-deliveround"></div>
@@ -9322,7 +9324,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261210001;
+var KP_BUILD = 20261210002;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -21304,6 +21306,7 @@ function openEM(idOrBtn){
     if(!emWrap.children.length) emAddLine();
     emCalc();
   }
+  try{ emRenumHint(); }catch(e){}
   document.getElementById('edit-modal').classList.add('open');}
 function closeEM(){document.getElementById('edit-modal').classList.remove('open');editId=null;}
 function emAddLine(code, price, qty, grade, cutLen){
@@ -21333,6 +21336,7 @@ function saveEM(){const o=orders.find(x=>x.id===editId);if(!o)return;const old=o
   // The generic edit-audit has no detail, so this change writes its own line.
   var _pvNew=((document.getElementById('em-province')||{}).value||'').trim(), _pvOld=(o.province||'').trim();
   var _znNew=(document.getElementById('em-zone')||{}).value||'', _znOld=o.zone||'';
+  var _renumOffer=(_znNew && _znNew!==_znOld)?_znNew:'';   // zone changed → offer the matching number (ofRenumberOffer)
   if(_pvNew!==_pvOld) o.province=_pvNew;
   if(_znNew && _znNew!==_znOld){ o.zone=_znNew; try{var _daz=dAllOrders.find(function(x){return x.id===o.id;});if(_daz)_daz.zone=_znNew;}catch(e){} }
   if(_pvNew!==_pvOld || (_znNew && _znNew!==_znOld)){
@@ -21386,7 +21390,7 @@ function saveEM(){const o=orders.find(x=>x.id===editId);if(!o)return;const old=o
   try{ if(!_emStkSkip){ deductOrderStock(o); /* no-op when cancelled */
     if(o.status==='cancelled'){ if(_emStkBack){ o._stockReturned=Date.now(); stAudit('return', o.id, 'cancel (edit)', {orderId:o.id}); } }
     else o._stockReturned=null;
-    syncStockItems(); syncPrecut(); } }catch(e){}if(o.status==='delivered'&&old!=='delivered'){const amt=parseFloat((o.total+'').replace(/[^0-9]/g,''))||0;if(amt>0){revOrders.push({rid:'r'+Date.now(),id:o.id,cust:o.customer,amt,date:new Date().toISOString().split('T')[0],zone:o.zone,month:mkey(new Date().toISOString())});addLog('Order '+o.id+' delivered: '+amt.toLocaleString()+' ฿','+');}try{sheetsSyncOrder(o);}catch(e){console.error('Sheets sync failed (non-blocking):',e);}}try{sheetsUpdateMaster(o);}catch(e){console.error('Master update failed (non-blocking):',e);}try{ if(o.status!==old) auditStatus(o.id,old,o.status,o.editedBy,(o.status==='cancelled'?_cancelWorkNote(o):'')); else auditAdd({type:'edit',orderId:o.id,by:o.editedBy}); }catch(e){}closeEM();ofRenderOrders();mgRender();syncOrders();syncRevOrders();try{payUpdateBadge();}catch(e){}try{if(document.getElementById('ofv-pay')&&document.getElementById('ofv-pay').classList.contains('active'))payRender();}catch(e){}}
+    syncStockItems(); syncPrecut(); } }catch(e){}if(o.status==='delivered'&&old!=='delivered'){const amt=parseFloat((o.total+'').replace(/[^0-9]/g,''))||0;if(amt>0){revOrders.push({rid:'r'+Date.now(),id:o.id,cust:o.customer,amt,date:new Date().toISOString().split('T')[0],zone:o.zone,month:mkey(new Date().toISOString())});addLog('Order '+o.id+' delivered: '+amt.toLocaleString()+' ฿','+');}try{sheetsSyncOrder(o);}catch(e){console.error('Sheets sync failed (non-blocking):',e);}}try{if(!_emRenumSkipOffer)sheetsUpdateMaster(o);}catch(e){console.error('Master update failed (non-blocking):',e);}try{ if(o.status!==old) auditStatus(o.id,old,o.status,o.editedBy,(o.status==='cancelled'?_cancelWorkNote(o):'')); else auditAdd({type:'edit',orderId:o.id,by:o.editedBy}); }catch(e){}closeEM();ofRenderOrders();mgRender();syncOrders();syncRevOrders();try{payUpdateBadge();}catch(e){}try{if(document.getElementById('ofv-pay')&&document.getElementById('ofv-pay').classList.contains('active'))payRender();}catch(e){}if(_renumOffer&&!_emRenumSkipOffer){var _rnId=o.id;setTimeout(function(){ofRenumberOffer(_rnId,_renumOffer);},300);}}
 
 /* Extra-Zeilen einer Bestellung zusammenfassen. Es koennen mehrere sein (aus
    dem Verkauf, aus einer Reklamation); fuer die beiden Masken wird daraus EIN
@@ -21410,6 +21414,203 @@ function kpExtraLine(labelEl, priceEl){
   return {type:'extra', code:label||'Extra / เพิ่มเติม', qty:1, unitPrice:price, amount:price};
 }
 
+/* ── ORDER NUMBER ↔ ZONE ───────────────────────────────────────────────
+   The number carries the zone (# Bangkok · 1- North · 2- Northeast · 3- East ·
+   4- South · 5- Instore). An order created under the wrong zone and fixed later
+   only in the zone field kept its old prefix — 2-584 rode a Northern tour to
+   Phichit on 10.12.2026. This gives the order the next free number of its real
+   zone and moves everything that is keyed by the number in ONE write: order,
+   warehouse copy, tour list + stop status/checks, the old-number tombstone (so
+   the mirror import cannot bring it back). Then, best effort: tour register,
+   photos, pre-order / sales-portal link, sheet row. The old number is freed like
+   a deleted one — the next order of that zone may get it again.
+   Only while the goods are still in the warehouse (new/packing/ready): once an
+   order is loaded, shipped or delivered its number sits on the driver's sheet,
+   in revenue, payroll and tour history. Never after a tax invoice exists. */
+var KP_ZONE_PREFIX={Bangkok:'#',Northern:'1-',Northeastern:'2-',Eastern:'3-',Southern:'4-',Instore:'5-'};
+var _emRenumSkipOffer=false;
+function ofRenumCheck(o, zone){
+  var r={need:false, ok:false, why:'', newId:''};
+  if(!o || !zone || !KP_ZONE_PREFIX[zone]) return r;
+  var id=String(o.id||'');
+  if(!/^(#|[1-5]-)\d+$/.test(id)) return r;   // claim/part ids (1-375-C2) keep their number
+  // Instore (5-) is a counter of its own: the edit dialog moves a walk-in's zone
+  // from its province on its own, and that must not offer a delivery number.
+  if(zone==='Instore' || id.indexOf('5-')===0) return r;
+  var pre=id.charAt(0)==='#'?'#':id.slice(0,2);
+  if(pre===KP_ZONE_PREFIX[zone]) return r;
+  r.need=true;
+  if(['new','packing','ready'].indexOf(o.status)<0){ r.why='ออกจากคลังแล้ว เปลี่ยนเลขไม่ได้ / already left the warehouse ('+(o.status||'—')+') — number stays'; return r; }
+  if(o.taxInv){ r.why='ออกใบกำกับภาษีแล้ว / tax invoice already issued — number stays'; return r; }
+  r.newId=peekNextOrderNo(zone);
+  if(!r.newId || (orders||[]).some(function(x){ return x.id===r.newId; })){ r.why='ไม่มีเลขว่าง / no free number — try again'; r.newId=''; return r; }
+  r.ok=true; return r;
+}
+// Hint under the zone select of the edit dialog: shown whenever the number and
+// the selected zone disagree — also for orders saved like that earlier.
+function emRenumHint(){
+  var box=document.getElementById('em-renum'); if(!box) return;
+  var o=(orders||[]).find(function(x){ return x.id===editId; });
+  var z=(document.getElementById('em-zone')||{}).value||'';
+  var c=ofRenumCheck(o, z);
+  if(!c.need){ box.style.display='none'; box.innerHTML=''; return; }
+  box.style.display='';
+  box.innerHTML='<div style="font-weight:700">⚠️ เลข '+_esc(o.id)+' ไม่ตรงกับโซน '+_esc(z)+' / number does not match the zone</div>'
+    +(c.ok
+      ? '<button type="button" onclick="emRenumberNow()" style="margin-top:6px;width:100%;padding:9px;border:none;border-radius:var(--rs);background:#ea580c;color:#fff;font-weight:700;font-size:13px;cursor:pointer">🔢 บันทึก + เปลี่ยนเป็น '+_esc(c.newId)+' / Save + renumber to '+_esc(c.newId)+'</button>'
+      : '<div style="margin-top:4px;font-size:12px">'+_esc(c.why)+'</div>');
+}
+function emRenumberNow(){
+  var id=editId, z=(document.getElementById('em-zone')||{}).value||'';
+  var o=(orders||[]).find(function(x){ return x.id===id; });
+  var c=ofRenumCheck(o, z); if(!c.ok){ emRenumHint(); return; }
+  if(!confirm('🔢 '+id+' → '+c.newId+'\n\nบันทึกการแก้ไข แล้วเปลี่ยนเลขออเดอร์ให้ตรงโซน '+z+'\nSave the changes, then give the order the '+z+' number.\n\nทัวร์ คลัง รูป และชีตจะเปลี่ยนตาม / tour, warehouse, photos and sheet follow.')) return;
+  _emRenumSkipOffer=true;
+  try{ saveEM(); }finally{ _emRenumSkipOffer=false; }
+  var o2=(orders||[]).find(function(x){ return x.id===id; });
+  if(!o2 || o2.zone!==z) return;   // the save threw before it stored the zone
+  ofRenumberOrder(id, z);
+}
+// Asked right after an edit that changed the zone.
+function ofRenumberOffer(id, zone){
+  var o=(orders||[]).find(function(x){ return x.id===id; });
+  var c=ofRenumCheck(o, zone);
+  if(!c.ok) return;
+  if(!confirm('🔢 '+id+' → '+c.newId+' ?\n\nโซนเปลี่ยนเป็น '+zone+' แล้ว — เปลี่ยนเลขออเดอร์ให้ตรงโซนด้วยไหม?\nThe zone is now '+zone+' — give the order the matching number too?\n\nOK = '+c.newId+'   ·   Cancel = เก็บเลขเดิม / keep '+id)) return;
+  ofRenumberOrder(id, zone);
+}
+function ofRenumberOrder(oldId, zone){
+  var o=(orders||[]).find(function(x){ return x.id===oldId; });
+  var c=ofRenumCheck(o, zone);
+  if(!c.ok){ alert('เปลี่ยนเลขไม่ได้ / cannot renumber '+oldId+'\n'+(c.why||'')); return; }
+  if(!window.fbDB){ alert('ออฟไลน์ / offline — try again'); return; }
+  var newId=c.newId, newKey=safeOrderId(newId);
+  // 1) Claim the new number on the SERVER: another office may have just created
+  //    the next order of this zone — the local list does not know that yet.
+  window.fbDB.ref('orders/'+newKey).transaction(function(cur){
+    if(cur!==null) return;                       // taken → abort
+    var x=JSON.parse(JSON.stringify(o)); x.id=newId; x.zone=zone; x.renumberedFrom=oldId; return x;
+  }, function(err, committed){
+    if(err){ alert('❌ เปลี่ยนเลขไม่สำเร็จ / renumber failed: '+(err.message||err)); return; }
+    if(!committed){ alert('⚠️ '+newId+' มีคนใช้แล้ว / just taken by another order — ลองใหม่ / try again'); return; }
+    ofRenumberFinish(oldId, newId, zone);
+  }, false);
+}
+function ofRenumberFinish(oldId, newId, zone){
+  var oldKey=safeOrderId(oldId), newKey=safeOrderId(newId);
+  // The order may have moved on while the claim was in flight — use its state now.
+  var i=orders.findIndex(function(x){ return x.id===oldId; }), cur=i>=0?orders[i]:null;
+  if(!cur || ['new','packing','ready'].indexOf(cur.status)<0 || cur.taxInv){
+    window.fbDB.ref('orders/'+newKey).remove();
+    alert('เปลี่ยนเลขไม่ได้ / cannot renumber '+oldId+' — ออเดอร์เปลี่ยนไประหว่างนั้น / the order changed meanwhile');
+    return;
+  }
+  var by=ofWho(), now=Date.now();
+  var no=JSON.parse(JSON.stringify(cur));
+  no.id=newId; no.zone=zone; no.renumberedFrom=oldId; no.editedBy=by; no._editTs=now;
+  var P={};
+  P['orders/'+newKey]=no; P['orders/'+oldKey]=null;
+  var wi=(wOrders||[]).findIndex(function(x){ return x.id===oldId; }), nw=null;
+  if(wi>=0){ nw=JSON.parse(JSON.stringify(wOrders[wi])); nw.id=newId; nw.zone=zone; P['wOrders/'+newKey]=nw; P['wOrders/'+oldKey]=null; }
+  P['recentlyDeleted/'+oldKey]=now;
+  var tours=(activeTours||[]).filter(function(t){ return t && t.id && (t.orders||[]).indexOf(oldId)>=0; });
+  // Local state first, so a sync running meanwhile cannot write the old number back.
+  orders[i]=no;
+  try{ delete _ordSnap[oldKey]; _ordSnap[newKey]=JSON.stringify(no); }catch(e){}
+  if(nw){ wOrders[wi]=nw; try{ var ws=_fbSnap.wOrders; if(ws){ delete ws[_fbKey(oldKey)]; ws[_fbKey(newKey)]=JSON.stringify(nw); } }catch(e){} }
+  try{ recentlyDeleted[oldKey]=now; }catch(e){}
+  try{ (dAllOrders||[]).forEach(function(x){ if(x && x.id===oldId){ x.id=newId; x.zone=zone; } }); }catch(e){}
+  try{ if(dStatus && dStatus[oldId]!==undefined){ dStatus[newId]=dStatus[oldId]; delete dStatus[oldId]; } }catch(e){}
+  try{ if(whPackerSel[oldId]){ whPackerSel[newId]=whPackerSel[oldId]; delete whPackerSel[oldId]; } }catch(e){}
+  try{ ofSelOrders=(ofSelOrders||[]).map(function(x){ return x===oldId?newId:x; }); }catch(e){}
+  window.fbDB.ref('').update(P).then(function(){
+    // Tours: one transaction per tour, so a stop another device adds or ticks in
+    // the same moment is not overwritten. Stop status/checks and pay lines
+    // (t.adj, keyed by order) move along with the number.
+    tours.forEach(function(t){
+      window.fbDB.ref('activeTours/'+t.id).transaction(function(tc){
+        if(!tc) return;
+        var ch=false;
+        if(tc.orders) Object.keys(tc.orders).forEach(function(k){ if(tc.orders[k]===oldId){ tc.orders[k]=newId; ch=true; } });
+        ['status','checks'].forEach(function(f){
+          var m=tc[f], ok=tourKey(oldId), nk=tourKey(newId);
+          if(m && m[ok]!==undefined){ m[nk]=m[ok]; delete m[ok]; ch=true; }
+        });
+        if(tc.adj) Object.keys(tc.adj).forEach(function(k){ var e=tc.adj[k]; if(e && String(e.oid)===oldId){ e.oid=newId; ch=true; } });
+        return ch?tc:undefined;
+      }, function(err){ if(err) console.error('renumber tour', t.id, err); });
+      // Tour register: same order list, keyed by tour number.
+      if(t.tid) window.fbDB.ref('tourReg/'+t.tid+'/orders').once('value').then(function(s){
+        var a=s.val(); if(!a || typeof a!=='object') return;
+        Object.keys(a).forEach(function(k){ if(a[k]===oldId) window.fbDB.ref('tourReg/'+t.tid+'/orders/'+k).set(newId); });
+      }).catch(function(e){ console.error('renumber tourReg', e); });
+    });
+    // Photos + their index. Only the photos that were copied are removed from the
+    // old key — one pushed in between stays and is not lost. (preslip is keyed by
+    // the pre-order, not the order number.)
+    ['warehouse','delivery','slip','unpack','shipreceipt'].forEach(function(type){
+      var src=window.fbDB.ref('orderPhotos/'+type+'/'+oldKey);
+      src.once('value').then(function(s){
+        var v=s.val(); if(!v || typeof v!=='object') return;
+        var put={}, del={};
+        Object.keys(v).forEach(function(k){ put[k]=v[k]; del[k]=null; });
+        return window.fbDB.ref('orderPhotos/'+type+'/'+newKey).update(put).then(function(){ return src.update(del); });
+      }).catch(function(e){ console.error('renumber photos', type, e); });
+      var idx=window.fbDB.ref('photoIndex/'+type+'/'+oldKey);
+      idx.once('value').then(function(s){
+        var v=s.val(); if(!v || typeof v!=='object') return;
+        if(v.id!==undefined) v.id=newId; if(v.zone!==undefined) v.zone=zone;
+        return window.fbDB.ref('photoIndex/'+type+'/'+newKey).set(v).then(function(){ return idx.remove(); });
+      }).catch(function(e){ console.error('renumber photoIndex', type, e); });
+    });
+    try{ var _pc=(preOrders||[]).filter(function(p){ return p && p.convertedId===oldId; });
+      if(_pc.length){ _pc.forEach(function(p){ p.convertedId=newId; }); syncPreOrders(); sheetsSyncPreOrders(_pc); } }catch(e){ console.error('renumber pre-order', e); }
+    try{ if(no.salesReq){ var _sp=window.fbDB.ref('sales/requests/'+no.salesReq).update({orderId:newId}); if(_sp&&_sp.catch) _sp.catch(function(e){ console.error('renumber sales request', e); }); } }catch(e){}
+    // Sheet: new row now; the old row later, so an upsert of the old number sent
+    // by a save just before cannot arrive after the delete.
+    try{ sheetsSyncToMaster(no); }catch(e){}
+    var _old=JSON.parse(JSON.stringify(no)); _old.id=oldId;
+    setTimeout(function(){ try{ sheetsClearMaster(_old); }catch(e){} }, 10000);
+    try{ syncCountersWithOrders(); }catch(e){}
+    try{ auditAdd({type:'edit', orderId:newId, by:by, detail:'🔢 เลขออเดอร์ / order no.: '+oldId+' → '+newId+' · '+zone}); }catch(e){}
+    try{ addLog('Order '+oldId+' → '+newId+' ('+zone+')','~'); }catch(e){}
+    try{ ofRenderOrders(); }catch(e){}
+    try{ mgRender(); }catch(e){}
+    try{ if(typeof ofRenderTour==='function') ofRenderTour(); }catch(e){}
+    alert('✓ '+oldId+' → '+newId+'\nเปลี่ยนเลขแล้ว / renumbered');
+  }).catch(function(e){
+    console.error('renumber', e);
+    alert('❌ เปลี่ยนเลขไม่สำเร็จ / renumber failed: '+(e&&e.message||e)+'\nโหลดหน้าใหม่ / reload the page and check the order.');
+  });
+}
+// A device that changed the order under its OLD number before it heard of the
+// renumber (no signal, stale tab) writes the whole old order back — that happened
+// once with 2-584 on 10.12.2026. The copy is recognised by its receipt number: a
+// genuinely new order that later got the freed number has a receipt of its own.
+// It is taken out again; the transaction lets exactly one device do that and
+// write the audit line. Runs on every orders snapshot.
+var _renumHealBusy={};
+function ofRenumHeal(){
+  if(!window.fbDB || !orders || !orders.length) return;
+  var byId={};
+  orders.forEach(function(o){ if(o && o.id) byId[o.id]=o; });
+  orders.forEach(function(n){
+    if(!n || !n.renumberedFrom || !n.receiptNum) return;
+    var x=byId[n.renumberedFrom];
+    if(!x || x===n || x.receiptNum!==n.receiptNum) return;
+    var k=safeOrderId(x.id); if(_renumHealBusy[k]) return; _renumHealBusy[k]=1;
+    var oid=x.id, nid=n.id, rn=n.receiptNum, st=x.status||'—';
+    window.fbDB.ref('orders/'+k).transaction(function(cur){
+      if(!cur || cur.id!==oid || cur.receiptNum!==rn) return;   // not (or no longer) the stale copy
+      return null;
+    }, function(err, committed){
+      delete _renumHealBusy[k];
+      if(err || !committed) return;
+      try{ window.fbDB.ref('wOrders/'+k).remove(); }catch(e){}
+      try{ auditAdd({type:'edit', orderId:nid, by:'system', detail:'🔢 '+oid+' was written back by an old device (status '+st+') — removed again, the order is '+nid}); }catch(e){}
+    }, false);
+  });
+}
 // CHANGE ORDER (customer adds/removes items; warehouse confirms)
 var coId=null;
 function coDiffText(cr){
@@ -34204,6 +34405,7 @@ function emProvinceAutoZone(){
   var pv=document.getElementById('em-province'); if(!pv) return;
   var z=kpProvinceZone(pv.value);
   if(z){ var s=document.getElementById('em-zone'); if(s) s.value=z; }
+  try{ emRenumHint(); }catch(e){}
 }
 // From the Province field, auto-pick the zone (which also prepares the order no).
 function ofProvinceAutoZone(){
