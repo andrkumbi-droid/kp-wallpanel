@@ -2509,7 +2509,11 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
   <div class="view" id="ofv-drivers"><div class="sec">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
       <div class="stit" style="margin-bottom:0">🚚 Drivers / คนขับ</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+      <!-- Payroll people only (attendAccess) — shown in _enterOffice. -->
+      <button type="button" id="of-drv-xls" onclick="ofDrvPayXlsx(this)" title="ค่าจ้างคนขับทุกเดือนเป็นไฟล์ Excel / every driver's pay per month as an Excel file" style="display:none;flex-shrink:0;padding:6px 10px;border:none;border-radius:var(--rs);background:#16a34a;color:#fff;font-size:11px;font-weight:700;cursor:pointer">📊 Excel ค่าจ้าง / Driver pay</button>
       <button type="button" onclick="ofDrvCheckDupes()" title="Find tours archived more than once / ตรวจทัวร์ซ้ำ" style="flex-shrink:0;padding:6px 10px;border:1px solid var(--border);border-radius:var(--rs);background:var(--bg);color:var(--text2);font-size:11px;font-weight:700;cursor:pointer">🔍 ตรวจทัวร์ซ้ำ / Check duplicates</button>
+      </div>
     </div>
     <div style="font-size:12px;color:var(--text2);margin:6px 0 10px">Drivers & their past tours / ทัวร์ที่ผ่านมา — tap to expand / แตะเพื่อดู</div>
     <div id="of-drivers-list"></div>
@@ -4425,6 +4429,10 @@ function _enterOffice(s){
   if(blockCard) blockCard.style.display = s.blockAccess ? '' : 'none';
   const attendTab = document.getElementById('oft-attend');
   if(attendTab) attendTab.style.display = s.attendAccess ? '' : 'none';
+  // 📊 Driver-pay Excel in the Drivers tab carries the payroll months of drivers on
+  // a salary too — so it goes with the Payroll tab, not with the Drivers tab.
+  const drvXls = document.getElementById('of-drv-xls');
+  if(drvXls) drvXls.style.display = s.attendAccess ? '' : 'none';
   const billsTab = document.getElementById('oft-bills');
   if(billsTab) billsTab.style.display = s.billsAccess ? '' : 'none';
   // Food tab (e.g. Milk, who buys + cooks daily): books food straight into Bills → Food.
@@ -19678,6 +19686,245 @@ function ofDriversRender(){
       +'</div>';
   }).join('');
   kpRestoreOpen(_openDrv);
+}
+// ── 📊 Driver pay as an Excel file ──────────────────────────────────────────
+// The money this tab shows, for every month at once: net tour pay per driver
+// (tourAdjPayTotal — ⛽ laid-out lines and 👜 bag money are not wage), each tour
+// in the month of its tour day (tourPayDate, the day payroll books it on). The
+// person doing the books pulls it herself instead of asking for the list.
+// Drivers on a salary (payrollOn, e.g. Amy) are not tour-paid: their months come
+// from pgCalc, the same figures the Payroll tab shows. An outside firm (Lalamove)
+// is listed apart, so the drivers total is what our own people earned.
+function ofDrvPayData(){
+  var san=function(v){ return String(v||'').replace(/[^a-zA-Z0-9_-]/g,'_'); };
+  var nowMK=kpNowMK(), staffOf={};
+  (staffList||[]).forEach(function(s){ if(s && (s.driverId || s.isDriver)) staffOf[san(s.driverId||s.id)]=s; });
+  var tours=[];
+  // A history key without a staff record ('unknown', a removed driver) is grouped
+  // per tour by the name on the tour — otherwise one bucket would carry whichever
+  // name (Lalamove or a person) its first record happened to have.
+  var add=function(key, t, live){
+    var day=tourPayDate(t), base=parseFloat(t.driverPay)||0, adj=tourAdjPayTotal(t), st=staffOf[key]||null;
+    var nm=(st&&st.name)||t.driverName||key;
+    tours.push({ key:st?key:'n:'+nm, name:nm, staff:st, day:day, mk:kpMKey(day)||nowMK,
+      tid:tourPayTid(t)||'', no:t.tourNo||'', orders:t.orderCount||(t.orders||[]).length||0,
+      base:base, adj:adj, net:Math.max(0, base+adj), cost:tourAdjCostTotal(t), live:!!live,
+      custCar:!!t.carFeeByCustomer });
+  };
+  Object.keys(tourHistory||{}).forEach(function(k){
+    var g=tourHistory[k]||{};
+    Object.keys(g).forEach(function(rk){ if(g[rk] && typeof g[rk]==='object') add(k, g[rk], false); });
+  });
+  // Same rule as the tab: a tour on the road counts, one not yet departed does not.
+  (activeTours||[]).forEach(function(t){ if(t && t.driving && t.driverId) add(san(t.driverId), ofActiveTourRec(t), true); });
+
+  var by={};
+  tours.forEach(function(r){
+    var d=by[r.key]||(by[r.key]={ key:r.key, name:r.name, staff:r.staff, m:{}, n:{}, total:0, count:0 });
+    d.m[r.mk]=(d.m[r.mk]||0)+r.net; d.n[r.mk]=(d.n[r.mk]||0)+1; d.total+=r.net; d.count++;
+  });
+  var all=Object.keys(by).map(function(k){ return by[k]; });
+  var isOut=function(d){ return /lalamove/i.test(d.name||''); };
+  // A driver on a SALARY: in the payroll AND with a monthly rate. "In the payroll"
+  // alone is not enough — a tour-paid driver can be ticked in (his tour pay then
+  // lands in the grid) and stays a driver here. The monthly rate alone is not
+  // enough either: office people who drove a tour now and then (Andre, Bobby)
+  // have one, and their office salary has no business in a driver-pay list.
+  var isPay=function(d){ return !!(d.staff && d.staff.id && d.staff.payrollOn && pgRate(d.staff.id).monthly>0) && !isOut(d); };
+  var drv=all.filter(function(d){ return !isOut(d) && !isPay(d) && d.total>0; })
+             .sort(function(a,b){ return b.total-a.total; });
+  var outside=all.filter(function(d){ return isOut(d) && d.total>0; });
+  var unpaid=all.filter(function(d){ return !isOut(d) && !isPay(d) && !(d.total>0); }).map(function(d){ return d.name; });
+
+  // Payroll months straight from the Payroll tab's own calculation.
+  var payroll=all.filter(isPay).map(function(d){
+    var sid=d.staff.id, ms={};
+    // Only months the Payroll grid actually ran for (its pg_/pgx_ mirror lines) —
+    // pgCalc uses today's rate, so a month with nothing but old tour lines would
+    // be handed a full salary nobody paid.
+    (payLog||[]).forEach(function(e){
+      if(!e || e.who!=='staff:'+sid || String(e.cat||'').indexOf('pg')!==0) return;
+      var mk=kpMKey(e.date||e.ts); if(mk && mk<=nowMK) ms[mk]=1;
+    });
+    var rows=Object.keys(ms).sort().map(function(mk){
+      var c=pgCalc(sid, mk), o={ mk:mk, base:0, extra:0, tour:0, dmg:0, adv:0, other:0, labels:{} };
+      if(c.R.monthly>0) o.base+=c.R.monthly;
+      c.rows.forEach(function(r){
+        var a=(r._c&&r._c.amt)||0; if(!a) return;   // signed, exactly as pgCalc adds it
+        if(r.k==='work') o.base+=a;
+        else if(r.k==='tour') o.tour+=a;
+        else if(r.k==='adv') o.adv+=a;
+        else if(r.k==='dmg' || r.k==='abs') o.dmg+=a;
+        else if(r.sign<0){ o.other+=a; o.labels[String(r.en||'Deduction').replace(/\s+\d+\/\d+$/,'')]=1; }
+        else o.extra+=a;
+      });
+      c.extras.forEach(function(e){
+        var a=Math.abs(parseFloat(e.amount)||0), meta=payCatMeta(e.cat);
+        if(e.cat==='advanced') o.adv+=a;
+        else if(meta.sign<0){ o.other+=a; o.labels[String(meta.label||e.cat).replace(/^[^A-Za-z0-9ก-๙]+/,'')]=1; }
+        else o.extra+=a;
+      });
+      o.earned=o.base+o.extra+o.tour-o.dmg; o.paid=o.earned-o.adv-o.other; o.net=c.net;
+      return o;
+    });
+    return { name:d.name, rows:rows };
+  });
+
+  // Month columns: every month that has pay in it, plus the running month. Gaps
+  // in between are filled — unless one mistyped year (0026-…) would stretch the
+  // sheet over centuries; then only the months that exist are shown, so no
+  // money ever falls outside the columns.
+  var mset={}; mset[nowMK]=1;
+  tours.forEach(function(r){ if(r.net>0) mset[r.mk]=1; });
+  payroll.forEach(function(p){ p.rows.forEach(function(o){ mset[o.mk]=1; }); });
+  var have=Object.keys(mset).sort(), months=have;
+  var mIdx=function(mk){ return (+mk.slice(0,4))*12+(+mk.slice(5,7))-1; };
+  if(have.length && mIdx(have[have.length-1])-mIdx(have[0])<=120){
+    months=[];
+    for(var i=mIdx(have[0]); i<=mIdx(have[have.length-1]); i++) months.push(Math.floor(i/12)+'-'+String(i%12+1).padStart(2,'0'));
+  }
+  var skip={}; all.forEach(function(d){ if(!isOut(d) && !isPay(d) && !(d.total>0)) skip[d.key]=1; });
+  tours.forEach(function(r){
+    r.note = r.net>0 ? ''
+      : isPay(r) ? 'salary — no tour pay'
+      : r.custCar ? 'customer paid the car'
+      : r.base>0 ? 'pay cut to 0 by adjustments'
+      : 'no pay entered';
+  });
+  return { months:months, nowMK:nowMK, drv:drv, outside:outside, payroll:payroll, unpaid:unpaid,
+           tours:tours.filter(function(r){ return !skip[r.key]; }) };
+}
+function ofDrvPayBook(D){
+  var X=XLSX, U=X.utils, wb=U.book_new();
+  var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var ML=function(mk){ var p=String(mk).split('-'); return (MON[+p[1]-1]||'?')+' '+p[0]+(mk===D.nowMK?' (running)':''); };
+  var NUM='#,##0;[Red]-#,##0;"–"';
+  var A=function(r,c){ return U.encode_cell({r:r,c:c}); };
+  var C=function(c){ return U.encode_col(c); };
+  var r2=function(v){ return Math.round((v||0)*100)/100; };
+  var num=function(ws,r,c,v){ ws[A(r,c)]={t:'n', v:r2(v), z:NUM}; };
+  var fx=function(ws,r,c,f,v){ ws[A(r,c)]={t:'n', v:r2(v), f:f, z:NUM}; };
+  var str=function(ws,r,c,v){ ws[A(r,c)]={t:'s', v:String(v==null?'':v)}; };
+  var fin=function(ws,rows,cols,widths){ ws['!ref']=U.encode_range({s:{r:0,c:0}, e:{r:rows-1, c:cols-1}}); ws['!cols']=widths.map(function(w){ return {wch:w}; }); };
+  var today=kpTodayStr(), tp=today.split('-');
+  var asOf=(+tp[2])+' '+MON[+tp[1]-1]+' '+tp[0];
+  var nM=D.months.length, cT=nM+1, cN=nM+2, lastM=C(nM);
+
+  // ── Overview ──
+  var o={}, r=0;
+  str(o,0,0,'KP Wallpanel driver pay — per month (฿)');
+  str(o,1,0,'As of '+asOf+' · net tour pay (incl. pay adjustments, excl. money laid out) · month = day of the tour');
+  r=3; str(o,r,0,'Driver'); D.months.forEach(function(mk,i){ str(o,r,i+1,ML(mk)); }); str(o,r,cT,'Total'); str(o,r,cN,'Tours');
+  var r1=4;
+  D.drv.forEach(function(d,i){
+    r=r1+i; str(o,r,0,d.name);
+    D.months.forEach(function(mk,j){ num(o,r,j+1,d.m[mk]||0); });
+    fx(o,r,cT,'SUM(B'+(r+1)+':'+lastM+(r+1)+')', D.months.reduce(function(a,mk){ return a+r2(d.m[mk]||0); },0));
+    num(o,r,cN,d.count);
+  });
+  var rL=r1+D.drv.length-1; r=rL+1;
+  str(o,r,0,'Total drivers');
+  for(var c=1;c<=cN;c++){
+    var tot=0; for(var k=r1;k<=rL;k++) tot+=((o[A(k,c)]||{}).v)||0;
+    fx(o,r,c, D.drv.length?'SUM('+C(c)+(r1+1)+':'+C(c)+(rL+1)+')':'0', tot);
+  }
+  r+=2;
+  if(D.outside.length || D.payroll.length){
+    str(o,r,0,'Not included in the total above:'); r++;
+    D.outside.forEach(function(d){
+      str(o,r,0,d.name+' (outside company)');
+      D.months.forEach(function(mk,j){ num(o,r,j+1,d.m[mk]||0); });
+      fx(o,r,cT,'SUM(B'+(r+1)+':'+lastM+(r+1)+')', D.months.reduce(function(a,mk){ return a+r2(d.m[mk]||0); },0));
+      num(o,r,cN,d.count); r++;
+    });
+    D.payroll.forEach(function(p){
+      var em={}; p.rows.forEach(function(x){ em[x.mk]=x.earned; });
+      str(o,r,0,p.name+' (salary, earned — details on sheet "Payroll drivers")');
+      D.months.forEach(function(mk,j){ num(o,r,j+1,em[mk]||0); });
+      fx(o,r,cT,'SUM(B'+(r+1)+':'+lastM+(r+1)+')', D.months.reduce(function(a,mk){ return a+r2(em[mk]||0); },0));
+      r++;
+    });
+  }
+  o['!merges']=[{s:{r:0,c:0},e:{r:0,c:cN}},{s:{r:1,c:0},e:{r:1,c:cN}}];
+  fin(o, r, cN+1, [34].concat(D.months.map(function(){ return 13; })).concat([14,8]));
+  U.book_append_sheet(wb, o, 'Overview');
+
+  // ── Payroll drivers ──
+  if(D.payroll.length){
+    var p2={}; r=0;
+    str(p2,r++,0,'Drivers on a salary — pay from the Payroll tab (฿)');
+    str(p2,r++,0,'Earned = base salary + extras (OT, container, commission, extra days) + tours − damage/absent days · advance was already paid during the month · other deductions e.g. instalments');
+    D.payroll.forEach(function(p){
+      r++; str(p2,r++,0,p.name);
+      ['Month','Base salary','Extras','Tours','Damage / absent days','Earned','Advance (already paid)','Other deductions','Paid at month end','Other deductions are'].forEach(function(h,i){ str(p2,r,i,h); });
+      r++; var a1=r;
+      p.rows.forEach(function(x){
+        var R=r+1; str(p2,r,0,ML(x.mk));
+        num(p2,r,1,x.base); num(p2,r,2,x.extra); num(p2,r,3,x.tour); num(p2,r,4,x.dmg);
+        fx(p2,r,5,'B'+R+'+C'+R+'+D'+R+'-E'+R, x.earned);
+        num(p2,r,6,x.adv); num(p2,r,7,x.other);
+        fx(p2,r,8,'F'+R+'-G'+R+'-H'+R, x.paid);
+        str(p2,r,9,Object.keys(x.labels).join(', '));
+        r++;
+      });
+      str(p2,r,0,'Total');
+      for(var c=1;c<=8;c++){ var t=0; for(var k=a1;k<r;k++) t+=((p2[A(k,c)]||{}).v)||0; fx(p2,r,c,p.rows.length?'SUM('+C(c)+(a1+1)+':'+C(c)+r+')':'0',t); }
+      r+=2;
+    });
+    fin(p2, r, 10, [18,13,11,11,14,12,14,14,14,26]);
+    U.book_append_sheet(wb, p2, 'Payroll drivers');
+  }
+
+  // ── Every tour ──
+  var t3={}; r=0;
+  str(t3,r++,0,'All tours with pay');
+  str(t3,r++,0,'Net pay = base pay ± pay adjustments. Laid out = fuel/ferry/toll paid back in cash, not pay. Use the filters in the header row.');
+  r=3;
+  ['Driver','Month','Tour day','Tour ID','Tour no.','Orders','Base pay','Pay adjustments','Net pay','Laid out (not pay)','Status','Note'].forEach(function(h,i){ str(t3,r,i,h); });
+  var ser=function(s){ var p=String(s||'').split('-'); if(p.length!==3) return null; return (Date.UTC(+p[0],+p[1]-1,+p[2])-Date.UTC(1899,11,30))/86400000; };
+  var list=D.tours.slice().sort(function(a,b){ return String(a.name).localeCompare(String(b.name)) || String(a.day).localeCompare(String(b.day)) || String(a.tid).localeCompare(String(b.tid)); });
+  list.forEach(function(x){
+    r++; var R=r+1, sv=ser(x.day);
+    str(t3,r,0,x.name); str(t3,r,1,ML(x.mk));
+    if(sv!=null) t3[A(r,2)]={t:'n', v:sv, z:'dd/mm/yyyy'}; else str(t3,r,2,x.day);
+    str(t3,r,3,x.tid); if(x.no!=='' && x.no!=null) t3[A(r,4)]={t:'n', v:+x.no||0}; num(t3,r,5,x.orders);
+    t3[A(r,5)].z='0';
+    num(t3,r,6,x.base); num(t3,r,7,x.adj); fx(t3,r,8,'MAX(0,G'+R+'+H'+R+')', x.net); num(t3,r,9,x.cost);
+    str(t3,r,10,x.live?'on tour':'ended'); str(t3,r,11,x.note||'');
+  });
+  t3['!autofilter']={ref:'A4:L'+(r+1)};
+  fin(t3, r+1, 12, [22,18,12,11,8,8,12,14,12,14,10,18]);
+  U.book_append_sheet(wb, t3, 'Tours (detail)');
+
+  // ── Notes ──
+  var noPay=D.tours.filter(function(x){ return x.note==='no pay entered'; }).length;
+  var notes=['How this is calculated',
+    '• Same calculation as the Drivers tab in the app: tour pay ± the pay adjustments on the tour.',
+    '• Money laid out (⛽ fuel, ferry, toll) is NOT included: the driver gets it back in cash from the tour bag; it is booked in Bills.',
+    '• Each tour counts in the month of its tour day (the same month payroll books it in).',
+    '• Tours still on the road are included (status "on tour"). '+ML(D.nowMK).replace(' (running)','')+' is still running.'];
+  if(D.payroll.length) notes.push('• '+D.payroll.map(function(p){ return p.name; }).join(', ')+' '+(D.payroll.length>1?'are':'is')+' on a salary: the pay comes from the Payroll tab (sheet "Payroll drivers"), not from tours.');
+  if(D.outside.length) notes.push('• '+D.outside.map(function(d){ return d.name; }).join(', ')+' is an outside company and is not in the drivers total.');
+  if(D.unpaid.length) notes.push('• Drove tours without any tour pay, so not listed: '+D.unpaid.join(', ')+'.');
+  if(noPay) notes.push('• '+noPay+' tours have no pay entered (marked "no pay entered" on the Tours sheet).');
+  notes.push('', 'Exported '+asOf+' '+new Date().toTimeString().slice(0,5)+((typeof currentStaffName!=='undefined'&&currentStaffName)?' by '+currentStaffName:'')+' from the KP app.');
+  var n4={}; notes.forEach(function(t,i){ str(n4,i,0,t); });
+  fin(n4, notes.length, 1, [120]);
+  U.book_append_sheet(wb, n4, 'Notes');
+  return wb;
+}
+function ofDrvPayXlsx(btn){
+  try{ if(window.kpHeavyListeners) window.kpHeavyListeners(); }catch(e){}
+  if(kpTourHistLoading()){ alert('Tour history is still loading — try again in a moment\nกำลังโหลดประวัติทัวร์ รอสักครู่แล้วลองใหม่'); return; }
+  var old=btn?btn.textContent:'';
+  if(btn){ btn.disabled=true; btn.textContent='⏳ …'; }
+  var done=function(){ if(btn){ btn.disabled=false; btn.textContent=old; } };
+  acInvLoadXLSX(function(ok){
+    if(!ok || !window.XLSX){ done(); alert('Excel tool could not be loaded — check the internet\nโหลดเครื่องมือ Excel ไม่ได้ ตรวจสอบอินเทอร์เน็ต'); return; }
+    try{ XLSX.writeFile(ofDrvPayBook(ofDrvPayData()), 'KP-Driver-Pay-'+kpTodayStr()+'.xlsx'); }
+    catch(e){ console.error('driver pay xlsx', e); alert('Export failed / ส่งออกไม่สำเร็จ: '+(e&&e.message||e)); }
+    done();
+  });
 }
 // Expandable order detail inside the Drivers tab: payment + delivery time + photo
 // buttons (Warehouse / Delivery / Slip) that lazy-load images like the Pictures tab.
