@@ -19767,7 +19767,7 @@ function ofDrvPayData(){
       o.earned=o.base+o.extra+o.tour-o.dmg; o.paid=o.earned-o.adv-o.other; o.net=c.net;
       return o;
     });
-    return { name:d.name, rows:rows };
+    return { key:d.key, name:d.name, rows:rows };
   });
 
   // Month columns: every month that has pay in it, plus the running month. Gaps
@@ -19794,10 +19794,39 @@ function ofDrvPayData(){
   return { months:months, nowMK:nowMK, drv:drv, outside:outside, payroll:payroll, unpaid:unpaid,
            tours:tours.filter(function(r){ return !skip[r.key]; }) };
 }
+var OF_DRVPAY_MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function ofDrvPayML(mk){ var p=String(mk).split('-'); return (OF_DRVPAY_MON[+p[1]-1]||'?')+' '+p[0]; }
+// The picked part only: people by their group key, months from…to. Totals and
+// tour counts are worked out again for that window, so "Total" never carries
+// months that are not on the sheet.
+function ofDrvPayFilter(D, sel){
+  var inR=function(mk){ return mk>=sel.from && mk<=sel.to; };
+  var on=function(d){ return !!sel.keys[d.key]; };
+  var cut=function(d){
+    var m={}, n={}, tot=0, cnt=0;
+    Object.keys(d.m).forEach(function(mk){ if(inR(mk)){ m[mk]=d.m[mk]; tot+=d.m[mk]; } });
+    Object.keys(d.n).forEach(function(mk){ if(inR(mk)){ n[mk]=d.n[mk]; cnt+=d.n[mk]; } });
+    return { key:d.key, name:d.name, staff:d.staff, m:m, n:n, total:tot, count:cnt };
+  };
+  var months=D.months.filter(inR);
+  var nAll=D.drv.length+D.outside.length+D.payroll.length;
+  var everyone=Object.keys(sel.keys).length>=nAll, allM=months.length===D.months.length;
+  var names=[].concat(D.drv, D.payroll, D.outside).filter(on).map(function(d){ return d.name; });
+  return {
+    months:months, nowMK:D.nowMK,
+    drv:D.drv.filter(on).map(cut).sort(function(a,b){ return b.total-a.total; }),
+    outside:D.outside.filter(on).map(cut),
+    payroll:D.payroll.filter(on).map(function(p){ return { key:p.key, name:p.name, rows:p.rows.filter(function(o){ return inR(o.mk); }) }; }),
+    unpaid:everyone?D.unpaid:[],
+    tours:D.tours.filter(function(t){ return !!sel.keys[t.key] && inR(t.mk); }),
+    selText:(everyone&&allM) ? '' : 'Selection: '+(months.length?ofDrvPayML(months[0])+(months.length>1?' – '+ofDrvPayML(months[months.length-1]):''):'no month')
+      +' · '+(everyone?'all drivers':names.join(', '))
+  };
+}
 function ofDrvPayBook(D){
   var X=XLSX, U=X.utils, wb=U.book_new();
-  var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  var ML=function(mk){ var p=String(mk).split('-'); return (MON[+p[1]-1]||'?')+' '+p[0]+(mk===D.nowMK?' (running)':''); };
+  var MON=OF_DRVPAY_MON;
+  var ML=function(mk){ return ofDrvPayML(mk)+(mk===D.nowMK?' (running)':''); };
   var NUM='#,##0;[Red]-#,##0;"–"';
   var A=function(r,c){ return U.encode_cell({r:r,c:c}); };
   var C=function(c){ return U.encode_col(c); };
@@ -19814,6 +19843,7 @@ function ofDrvPayBook(D){
   var o={}, r=0;
   str(o,0,0,'KP Wallpanel driver pay — per month (฿)');
   str(o,1,0,'As of '+asOf+' · net tour pay (incl. pay adjustments, excl. money laid out) · month = day of the tour');
+  if(D.selText) str(o,2,0,D.selText);
   r=3; str(o,r,0,'Driver'); D.months.forEach(function(mk,i){ str(o,r,i+1,ML(mk)); }); str(o,r,cT,'Total'); str(o,r,cN,'Tours');
   var r1=4;
   D.drv.forEach(function(d,i){
@@ -19823,14 +19853,17 @@ function ofDrvPayBook(D){
     num(o,r,cN,d.count);
   });
   var rL=r1+D.drv.length-1; r=rL+1;
-  str(o,r,0,'Total drivers');
-  for(var c=1;c<=cN;c++){
-    var tot=0; for(var k=r1;k<=rL;k++) tot+=((o[A(k,c)]||{}).v)||0;
-    fx(o,r,c, D.drv.length?'SUM('+C(c)+(r1+1)+':'+C(c)+(rL+1)+')':'0', tot);
+  // Only Amy or only Lalamove picked: no drivers block, no empty "Total 0" row.
+  if(D.drv.length){
+    str(o,r,0,'Total drivers');
+    for(var c=1;c<=cN;c++){
+      var tot=0; for(var k=r1;k<=rL;k++) tot+=((o[A(k,c)]||{}).v)||0;
+      fx(o,r,c,'SUM('+C(c)+(r1+1)+':'+C(c)+(rL+1)+')', tot);
+    }
+    r+=2;
   }
-  r+=2;
   if(D.outside.length || D.payroll.length){
-    str(o,r,0,'Not included in the total above:'); r++;
+    if(D.drv.length){ str(o,r,0,'Not included in the total above:'); r++; }
     D.outside.forEach(function(d){
       str(o,r,0,d.name+' (outside company)');
       D.months.forEach(function(mk,j){ num(o,r,j+1,d.m[mk]||0); });
@@ -19845,7 +19878,7 @@ function ofDrvPayBook(D){
       r++;
     });
   }
-  o['!merges']=[{s:{r:0,c:0},e:{r:0,c:cN}},{s:{r:1,c:0},e:{r:1,c:cN}}];
+  o['!merges']=[{s:{r:0,c:0},e:{r:0,c:cN}},{s:{r:1,c:0},e:{r:1,c:cN}},{s:{r:2,c:0},e:{r:2,c:cN}}];
   fin(o, r, cN+1, [34].concat(D.months.map(function(){ return 13; })).concat([14,8]));
   U.book_append_sheet(wb, o, 'Overview');
 
@@ -19907,23 +19940,94 @@ function ofDrvPayBook(D){
   if(D.outside.length) notes.push('• '+D.outside.map(function(d){ return d.name; }).join(', ')+' is an outside company and is not in the drivers total.');
   if(D.unpaid.length) notes.push('• Drove tours without any tour pay, so not listed: '+D.unpaid.join(', ')+'.');
   if(noPay) notes.push('• '+noPay+' tours have no pay entered (marked "no pay entered" on the Tours sheet).');
+  if(D.selText) notes.push('• '+D.selText+'.');
   notes.push('', 'Exported '+asOf+' '+new Date().toTimeString().slice(0,5)+((typeof currentStaffName!=='undefined'&&currentStaffName)?' by '+currentStaffName:'')+' from the KP app.');
   var n4={}; notes.forEach(function(t,i){ str(n4,i,0,t); });
   fin(n4, notes.length, 1, [120]);
   U.book_append_sheet(wb, n4, 'Notes');
   return wb;
 }
+// The button opens a small picker first: which people (all by default) and
+// which months (from…to, all by default). The file then holds only that.
+var _drvPayD=null;
 function ofDrvPayXlsx(btn){
   try{ if(window.kpHeavyListeners) window.kpHeavyListeners(); }catch(e){}
   if(kpTourHistLoading()){ alert('Tour history is still loading — try again in a moment\nกำลังโหลดประวัติทัวร์ รอสักครู่แล้วลองใหม่'); return; }
+  try{ _drvPayD=ofDrvPayData(); }
+  catch(e){ console.error('driver pay data', e); alert('Export failed / ส่งออกไม่สำเร็จ: '+(e&&e.message||e)); return; }
+  try{ acInvLoadXLSX(function(){}); }catch(e){}   // fetch SheetJS while the picker is open
+  ofDrvPayPickOpen(_drvPayD);
+}
+function ofDrvPayPickOpen(D){
+  var ov=document.getElementById('drvpay-modal');
+  if(!ov){
+    ov=document.createElement('div'); ov.id='drvpay-modal'; ov.className='modal-overlay';
+    ov.onclick=function(e){ if(e.target===ov) ofDrvPayPickClose(); };
+    document.body.appendChild(ov);
+  }
+  var ms=D.months, last=ms.length-1;
+  var opts=function(selI){ return ms.map(function(mk,i){ return '<option value="'+mk+'"'+(i===selI?' selected':'')+'>'+ofDrvPayML(mk)+'</option>'; }).join(''); };
+  var ck=function(d, sub){
+    return '<label style="display:flex;align-items:center;gap:8px;padding:7px 4px;border-top:1px solid var(--border);cursor:pointer">'
+      +'<input type="checkbox" class="drvpay-p" value="'+_esc(d.key)+'" checked onchange="ofDrvPaySyncAll()" style="width:18px;height:18px;flex-shrink:0">'
+      +'<span style="flex:1;min-width:0;font-weight:700;font-size:13px">'+_esc(d.name)+'</span>'
+      +'<span style="font-size:11px;color:var(--text2);white-space:nowrap">'+sub+'</span></label>';
+  };
+  var grp=function(title, list, subOf){
+    if(!list.length) return '';
+    return '<div style="font-size:11px;font-weight:800;color:var(--text2);margin:10px 0 2px">'+title+'</div>'
+      +list.map(function(d){ return ck(d, subOf(d)); }).join('');
+  };
+  var chip=function(lbl, a, b){ return '<button type="button" onclick="ofDrvPayRange(\''+a+'\',\''+b+'\')" style="padding:5px 9px;border:1px solid var(--border);border-radius:14px;background:var(--bg2);color:var(--text);font-size:11px;font-weight:700;cursor:pointer">'+lbl+'</button>'; };
+  var prev=last>0?ms[last-1]:ms[last];
+  var selS='flex:1;min-width:0;padding:8px;border:1px solid var(--border);border-radius:var(--rs);background:var(--bg2);color:var(--text);font-size:13px;font-weight:700';
+  ov.innerHTML='<div class="modal" style="max-width:440px">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">'
+      +'<div style="font-weight:900;font-size:16px">📊 Excel ค่าจ้างคนขับ / Driver pay</div>'
+      +'<button type="button" onclick="ofDrvPayPickClose()" style="border:none;background:none;font-size:20px;cursor:pointer;color:var(--text2)">✕</button></div>'
+    +'<div style="font-size:12px;font-weight:800;margin-bottom:6px">📅 เดือน / Months</div>'
+    +'<div style="display:flex;align-items:center;gap:6px">'
+      +'<select id="drvpay-from" style="'+selS+'">'+opts(0)+'</select>'
+      +'<span style="font-size:12px;color:var(--text2)">→</span>'
+      +'<select id="drvpay-to" style="'+selS+'">'+opts(last)+'</select></div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">'
+      +chip('ทั้งหมด / All', ms[0], ms[last])+chip('เดือนก่อน / Last month', prev, prev)+chip('เดือนนี้ / This month', ms[last], ms[last])
+    +'</div>'
+    +'<div style="font-size:12px;font-weight:800;margin:14px 0 4px">👤 คน / People</div>'
+    +'<label style="display:flex;align-items:center;gap:8px;padding:7px 4px;cursor:pointer;font-weight:800;font-size:13px">'
+      +'<input type="checkbox" id="drvpay-all" checked onchange="ofDrvPayToggleAll(this.checked)" style="width:18px;height:18px">ทั้งหมด / Everyone</label>'
+    +grp('คนขับ (ค่าทัวร์) / Drivers (tour pay)', D.drv, function(d){ return d.total.toLocaleString('en-US')+' ฿'; })
+    +grp('เงินเดือน / On a salary', D.payroll, function(){ return 'payroll'; })
+    +grp('บริษัทภายนอก / Outside company', D.outside, function(d){ return d.total.toLocaleString('en-US')+' ฿'; })
+    +'<button type="button" id="drvpay-go" onclick="ofDrvPayDownload(this)" style="width:100%;margin-top:14px;padding:12px;border:none;border-radius:var(--rs);background:#16a34a;color:#fff;font-size:14px;font-weight:800;cursor:pointer">⬇️ ดาวน์โหลด Excel / Download</button>'
+    +'</div>';
+  ov.classList.add('open');
+}
+function ofDrvPayPickClose(){ var ov=document.getElementById('drvpay-modal'); if(ov) ov.classList.remove('open'); try{ kpFlushRenders(); }catch(e){} }
+function ofDrvPayRange(a, b){ var f=document.getElementById('drvpay-from'), t=document.getElementById('drvpay-to'); if(f) f.value=a; if(t) t.value=b; }
+function ofDrvPayToggleAll(on){ document.querySelectorAll('#drvpay-modal .drvpay-p').forEach(function(x){ x.checked=!!on; }); }
+function ofDrvPaySyncAll(){
+  var all=document.getElementById('drvpay-all'), bx=document.querySelectorAll('#drvpay-modal .drvpay-p');
+  if(all) all.checked=Array.prototype.every.call(bx, function(x){ return x.checked; });
+}
+function ofDrvPayDownload(btn){
+  var D=_drvPayD; if(!D) return;
+  var f=(document.getElementById('drvpay-from')||{}).value||D.months[0], t=(document.getElementById('drvpay-to')||{}).value||D.months[D.months.length-1];
+  if(f>t){ var s=f; f=t; t=s; }   // picked backwards — take the range anyway
+  var keys={}; document.querySelectorAll('#drvpay-modal .drvpay-p').forEach(function(x){ if(x.checked) keys[x.value]=1; });
+  if(!Object.keys(keys).length){ alert('Pick at least one person / เลือกอย่างน้อยหนึ่งคน'); return; }
+  var F=ofDrvPayFilter(D, {from:f, to:t, keys:keys});
+  var who=[].concat(F.drv, F.payroll, F.outside);
+  var name='KP-Driver-Pay-'+(F.selText
+    ? f+(t!==f?'_to_'+t:'')+(who.length===1?'-'+(String(who[0].name).replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'driver'):'')
+    : kpTodayStr())+'.xlsx';
   var old=btn?btn.textContent:'';
   if(btn){ btn.disabled=true; btn.textContent='⏳ …'; }
   var done=function(){ if(btn){ btn.disabled=false; btn.textContent=old; } };
   acInvLoadXLSX(function(ok){
     if(!ok || !window.XLSX){ done(); alert('Excel tool could not be loaded — check the internet\nโหลดเครื่องมือ Excel ไม่ได้ ตรวจสอบอินเทอร์เน็ต'); return; }
-    try{ XLSX.writeFile(ofDrvPayBook(ofDrvPayData()), 'KP-Driver-Pay-'+kpTodayStr()+'.xlsx'); }
-    catch(e){ console.error('driver pay xlsx', e); alert('Export failed / ส่งออกไม่สำเร็จ: '+(e&&e.message||e)); }
-    done();
+    try{ XLSX.writeFile(ofDrvPayBook(F), name); done(); ofDrvPayPickClose(); }
+    catch(e){ done(); console.error('driver pay xlsx', e); alert('Export failed / ส่งออกไม่สำเร็จ: '+(e&&e.message||e)); }
   });
 }
 // Expandable order detail inside the Drivers tab: payment + delivery time + photo
