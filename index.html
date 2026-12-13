@@ -9324,7 +9324,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261212001;
+var KP_BUILD = 20261213001;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -18569,6 +18569,43 @@ function tsetFind(ref){
   var rec=(((typeof tourHistory!=='undefined'&&tourHistory)||{})[m[1]]||{})[m[2]];
   return rec ? tsetHistTour(rec) : null;
 }
+// ── Plain summary (13.12.2026, office: "สรุปรายการ แค่นี้พอ") ───────────────
+// The worked-out sheet is right but reads like an audit ("อ่านแล้ว งงๆ แต่ยอดก็ตรงกัน").
+// The office writes the hand-over in LINE as: cash, minus his pay, minus each extra,
+// what is left for the shop. Window and A4 now lead with exactly that list.
+// Every figure comes from tourSettleCalc. The total is rebuilt from the lines and
+// checked against the sheet's own "shop receives"; if the two ever disagree, the
+// plain box is left out and the full sheet opens instead.
+// 💵 bag lines cancel out (taken out of the bag AND off his pay) and are not listed.
+// Pay he already took out of the bag needs no line either: the bag is lighter by
+// exactly that, and what he hands the shop is the same figure.
+function tsetPlain(t, s){
+  var n=function(x){ return Math.round((parseFloat(x)||0)*100)/100; };
+  var L=[{op:'', lbl:'💵 รับเงินสด / cash collected', v:n(s.cash)}];
+  if(s.pay) L.push({op:'−', lbl:'หักค่ารถ / tour pay', v:n(s.pay)});
+  tourAdjArr(t).forEach(function(e){
+    var v=tourAdjVal(e); if(!v) return;
+    if(tourAdjIsBag(e) && v<0) return;
+    var what=String(e.note||'').trim()||tourAdjWho(e);
+    var cost=tourAdjIsCost(e)?'⛽ ':'';
+    L.push(v>0 ? {op:'−', lbl:'หัก'+(cost?' '+cost:'')+what, v:n(v)}
+               : {op:'+', lbl:'บวก'+(cost?' '+cost:'')+what, v:n(-v)});
+  });
+  if(s.wht) L.push({op:'+', lbl:'🧾 บวกภาษีหัก ณ ที่จ่าย 3% / 3% tax withheld', v:n(s.wht)});
+  if(s.adv) L.push({op:'+', lbl:'🤝 บวกเงินเบิกล่วงหน้า (จ่ายไปแล้ว) / advance, already given', v:n(s.adv)});
+  var trf=n((s.settled||0)-(s.fromBag||0));
+  if(trf>0) L.push({op:'+', lbl:'🏦 บวกค่ารถที่โอนให้แล้ว / pay already transferred', v:trf});
+  var tot=0; L.forEach(function(r){ tot+=(r.op==='−'?-r.v:r.v); }); tot=n(tot);
+  var seen=(s.shopGets<0) ? s.shopGets : s.shopGets+(s.owed||0);
+  return { rows:L, tot:tot, ok:Math.abs(tot-seen)<0.5, owed:s.owed||0,
+           owedTrf:(s.owed>0 && s.owedBackHow==='transfer'), cashPart:s.shopGets };
+}
+function tsetPlainNote(P){
+  if(!(P.owed>0)) return '';
+  return P.owedTrf
+    ? '🏦 รวมเงินที่คนขับโอนคืน '+P.owed.toLocaleString()+' ฿ — เงินสด '+P.cashPart.toLocaleString()+' ฿ / includes '+P.owed.toLocaleString()+' ฿ he transferred back, '+P.cashPart.toLocaleString()+' ฿ in cash'
+    : '👤 รวมเงินที่คนขับต้องคืนเพิ่ม '+P.owed.toLocaleString()+' ฿ (เกินเงินในถุง) / includes '+P.owed.toLocaleString()+' ฿ he brings back on top of the bag';
+}
 // The hand-over window: what the driver brought back, what he keeps, what the shop
 // gets. Read-only arithmetic over what is already on the card — it books nothing,
 // so it can be opened and closed as often as anyone likes.
@@ -18599,11 +18636,30 @@ function ofTourSettle(tourId){
                       pay:s.pay, adv:s.adv, adj:s.adj, wht:s.wht, driverGets:s.driverGets, shopGets:s.shopGets,
                       owed:s.owed, alreadyPaid:s.alreadyPaid, paidHow:s.paidHow, settled:s.settled, fromBag:s.fromBag, bagTaken:s.bagTaken,
                       stops:(t.orders||[]).filter(function(id){ return ((t.status||{})[id]||'')==='delivered'; }).length };
+  var P=tsetPlain(t, s);
+  var plainBox=!P.ok?'':'<div style="background:var(--bg2);border:1.5px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:6px">'
+    + P.rows.map(function(r){
+        return '<div style="display:flex;align-items:baseline;gap:8px;padding:3px 0;font-size:15px">'
+          +'<span style="flex:0 0 12px;text-align:center;color:var(--text3);font-weight:800">'+r.op+'</span>'
+          +'<span style="flex:1;min-width:0;font-weight:600">'+esc(r.lbl)+'</span>'
+          +'<b style="white-space:nowrap;font-variant-numeric:tabular-nums">'+r.v.toLocaleString()+'</b></div>';
+      }).join('')
+    + '<div style="display:flex;align-items:baseline;gap:8px;border-top:2px solid var(--text);margin-top:6px;padding-top:7px">'
+      +'<span style="flex:0 0 12px;text-align:center;font-weight:800">=</span>'
+      +'<span style="flex:1;min-width:0;font-weight:800;font-size:15px">'+(P.tot<0?'🏪 ร้านต้องจ่ายเพิ่ม / shop has to add':'🏪 เหลือส่งร้าน / to the shop')+'</span>'
+      +'<b style="white-space:nowrap;font-size:20px;font-weight:900;color:'+(P.tot<0?'#b91c1c':'#166534')+'">'+Math.abs(P.tot).toLocaleString()+' ฿</b></div>'
+    + (P.owed>0?'<div style="font-size:11.5px;font-weight:700;margin-top:5px;color:'+(P.owedTrf?'#1d4ed8':'#b91c1c')+'">'+tsetPlainNote(P)+'</div>':'')
+    +'</div>';
+  // Folded unless something on it needs a decision (how he returned what he owed)
+  // or the plain list could not be built.
+  var detOpen=(!P.ok || s.owed>0);
   var body='<div style="font-size:12px;color:var(--text2);margin-bottom:10px">🚚 '+esc(kpName(t.driverName||''))+(tidOk(t.tid)?' · '+esc(t.tid):'')+'</div>'
     + (s.payMissing?'<div style="font-size:12px;color:#b91c1c;background:#fee2e2;border:1px solid #fecaca;border-radius:var(--rs);padding:7px 9px;margin-bottom:10px;font-weight:700">⚠️ ยังไม่ได้ใส่ค่าทัวร์ — การ์ดเสนอ '+s.proposal.toLocaleString()+' ฿ กด "→ ค่าทัวร์" ก่อนปิดยอด<div style="font-weight:500">the tour pay has not been entered yet; the card proposes '+s.proposal.toLocaleString()+' ฿ — press "→ ค่าทัวร์" first, or this settles at zero</div></div>':'')
+    + (s.unknown>0?'<div style="font-size:11px;color:#92400e;margin-bottom:6px">❓ จ่ายแล้ว ยังไม่ระบุวิธี / paid, method not recorded: '+s.unknown.toLocaleString()+' ฿</div>':'')
+    + plainBox
+    + '<details'+(detOpen?' open':'')+'><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text2);padding:6px 0">📋 รายละเอียด / details</summary>'
     // Money that never passed through his hands is context, not part of the sum.
     + (s.online>0?'<div style="font-size:11px;color:var(--text2);margin-bottom:6px">🏦 โอนเข้าบัญชีร้าน / transferred to the shop: '+s.online.toLocaleString()+' ฿ — ไม่ผ่านมือคนขับ, ไม่อยู่ในบิลนี้ / never in his hands, not part of this sum</div>':'')
-    + (s.unknown>0?'<div style="font-size:11px;color:#92400e;margin-bottom:6px">❓ จ่ายแล้ว ยังไม่ระบุวิธี / paid, method not recorded: '+s.unknown.toLocaleString()+' ฿</div>':'')
     + row('', '💰 ค่าทัวร์ / tour pay', s.pay.toLocaleString()+' ฿')
     // Where that figure comes from on a km tour — a note under the row, never a
     // step, or the column stops adding up to its own total.
@@ -18660,7 +18716,8 @@ function ofTourSettle(tourId){
     + (s.owed>0?(s.owedBackHow==='transfer'
         ? '<div style="font-size:11.5px;color:#166534;font-weight:700;margin-top:4px">✅ คืนแล้วโดยโอนเข้าบัญชีร้าน — ไม่ต้องรับเป็นเงินสด'+(s.owedBackDate?' · '+esc(fmtD(s.owedBackDate)):'')+(s.owedBackBy?' · '+esc(s.owedBackBy):'')+'<div style="font-weight:500">returned by bank transfer, not as cash — check it against the account</div></div>'
         : '<div style="font-size:11.5px;color:#b91c1c;font-weight:700;margin-top:4px">⚠️ คนขับต้องคืนเงินส่วนนี้เพิ่มจากเงินสดในกระเป๋า<div style="font-weight:500">he brings this back on top of the cash in the bag — the deductions, the advance or a pay already handed over exceed what he earned</div></div>'):'')
-    + (s.adv>0?'<div style="font-size:11px;color:var(--text2);margin-top:8px">🤝 เบิกก่อนออกทัวร์แล้ว '+s.adv.toLocaleString()+' ฿ — จ่ายไปแล้ว ไม่ต้องจ่ายซ้ำ / the advance was handed over before the tour, do not pay it again</div>':'');
+    + (s.adv>0?'<div style="font-size:11px;color:var(--text2);margin-top:8px">🤝 เบิกก่อนออกทัวร์แล้ว '+s.adv.toLocaleString()+' ฿ — จ่ายไปแล้ว ไม่ต้องจ่ายซ้ำ / the advance was handed over before the tour, do not pay it again</div>':'')
+    + '</details>';
   var html='<div id="tset-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)ofTourSettleClose()">'
     +'<div style="background:var(--bg);border-radius:14px;max-width:400px;width:100%;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,0.4);max-height:92vh;overflow:auto">'
       +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">'
@@ -18758,6 +18815,7 @@ function ofTourSettlePrint(tourId){
       +'พิมพ์ต่อ? / print anyway?')) return;
   var esc=function(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
   var money=function(n){ return Number(n||0).toLocaleString()+' ฿'; };
+  var P=tsetPlain(t, s);
   var when=(function(){ try{ return fmtD(kpTodayStr()); }catch(e){ return kpTodayStr(); } })();
   var dep=(function(){ try{ return t.departedDate?fmtD(t.departedDate):''; }catch(e){ return t.departedDate||''; } })();
   // Cash and transfers in SEPARATE tables. The cash list is the one somebody counts
@@ -18803,7 +18861,7 @@ function ofTourSettlePrint(tourId){
   // type and row height step down as the list grows, and past ~30 rows the two stop
   // tables move side by side, which halves the height they need.
   var adjN=tourAdjArr(t).filter(function(e){ return tourAdjSign(e)!==0; }).length;
-  var total=nRows+adjN+kmN;
+  var total=nRows+adjN+kmN+(P.ok?P.rows.length+2:0);
   var twoCol=total>30;
   var fs   = total>44?8   : total>36?8.5 : total>26?9.5 : total>16?10 : 12;
   var pad  = total>36?'1px 4px' : total>26?'2px 5px' : total>16?'2px 5px' : '4px 6px';
@@ -18855,6 +18913,15 @@ function ofTourSettlePrint(tourId){
     +'.sum div b{white-space:nowrap;font-variant-numeric:tabular-nums}'
     +'.sum .big{border-top:1px solid #999;margin-top:'+(total>28?4:6)+'px;padding-top:'+(total>28?6:9)+'px;font-size:'+bigFs+'px;font-weight:900}'
     +'.sum .neg b{color:#b91c1c}'
+    +'.plain{border:2px solid #111;border-radius:6px;padding:'+(total>28?'5px 10px':'8px 12px')+';margin:0 0 '+(total>28?7:12)+'px;page-break-inside:avoid}'
+    +'.plain .pr{display:flex;align-items:baseline;gap:10px;padding:'+(total>28?'2px 0':'3px 0')+';font-size:'+(sumFs+1)+'px;white-space:nowrap}'
+    +'.plain .op{flex:0 0 16px;text-align:center;font-weight:800;color:#666}'
+    +'.plain .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}'
+    +'.plain b{font-variant-numeric:tabular-nums}'
+    +'.plain .pt{border-top:2px solid #111;margin-top:3px;padding-top:'+(total>28?4:6)+'px;font-size:'+(bigFs+1)+'px;font-weight:900}'
+    +'.plain .pt .lb{font-weight:900}'
+    +'.plain .pn{font-size:'+(fs-1)+'px;font-weight:700;margin-top:3px;white-space:normal}'
+    +'.dethd{font-size:'+(fs-1)+'px;color:#666;font-weight:800;letter-spacing:.04em;margin:0 0 4px}'
     +'.sig{display:flex;gap:24px;margin-top:'+sigMt+';page-break-inside:avoid}'
     +'.sig div{flex:1;border-top:1px solid #111;padding-top:5px;font-size:'+(fs-1)+'px;color:#555;text-align:center}'
     // Belt and braces: whatever is left over must not spill onto a second sheet.
@@ -18863,6 +18930,12 @@ function ofTourSettlePrint(tourId){
     +'</style></head><body>'
     +'<h1>🧮 ปิดยอดทัวร์ / Tour settlement</h1>'
     +'<div class="sub">🚚 '+esc(t.driverName||'')+(tidOk(t.tid)?' · '+esc(t.tid):'')+(dep?' · ออกรถ / departed '+esc(dep):'')+' · พิมพ์ / printed '+esc(when)+'</div>'
+    // The plain list the office asked for, first; everything below is how it is made up.
+    +(P.ok?'<div class="plain">'
+        + P.rows.map(function(r){ return '<div class="pr"><span class="op">'+r.op+'</span><span class="lb">'+esc(r.lbl)+'</span><b>'+money(r.v)+'</b></div>'; }).join('')
+        +'<div class="pr pt"><span class="op">=</span><span class="lb">'+(P.tot<0?'🏪 ร้านต้องจ่ายเพิ่ม / shop has to add':'🏪 เหลือส่งร้าน / to the shop')+'</span><b'+(P.tot<0?' style="color:#b91c1c"':'')+'>'+money(Math.abs(P.tot))+'</b></div>'
+        +(P.owed>0?'<div class="pn">'+tsetPlainNote(P)+'</div>':'')
+      +'</div><div class="dethd">📋 รายละเอียด / DETAILS</div>':'')
     // Transfers first, cash last: the cash block is what the settlement below is
     // about, so it sits right above the figures instead of a page away.
     +'<div class="stops">'
