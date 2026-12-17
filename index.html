@@ -563,10 +563,9 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
   #of-avail{display:block;max-width:none}
   #of-selected{display:block;max-width:680px;margin-left:auto;margin-right:auto}
 
-  /* Drivers tab: two columns, full width */
-  #ofv-drivers>.sec{max-width:none}
-  #of-drivers-list{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
-  #of-drivers-list>*{margin-bottom:0}
+  /* Drivers tab: one driver per line, best paid on top. Not the full width, so the
+     eye gets from the name to the amount without losing the line. */
+  #ofv-drivers>.sec{max-width:860px}
 
   /* Pre-orders: volle Breite; die Zweispaltigkeit selbst kommt erst ab 900px */
   #ofv-preorder>.sec{max-width:none}
@@ -9331,7 +9330,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261217001;
+var KP_BUILD = 20261217002;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -19713,13 +19712,19 @@ kpScheduleMidnight();
 // '' = the running month, and it stays the running month: a tab left open over
 // the 1st flips by itself. A picked month stays picked until somebody changes it.
 var ofDrvMK='';
-// The card order of the month on screen. It is worked out when the tab is opened or
-// the month changes and then kept: sorting again on every save would slide another
-// driver's open card, with the same pay box, under the hand that is typing.
+// The card order of the month on screen: best paid on top, always. Only while a card
+// is open does the order stand still — sorting on a save would slide another driver's
+// card, with the same pay box, under the hand that is typing. Once every card is shut
+// the next redraw sorts again.
 var _ofDrvOrd=null;
 function ofDrvMonth(){ return /^\d{4}-\d{2}$/.test(ofDrvMK) ? ofDrvMK : kpNowMK(); }
 function ofDrvPrevMK(){ var d=new Date(); d=new Date(d.getFullYear(), d.getMonth()-1, 1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 function ofDrvSetMonth(mk){ ofDrvMK=(mk && mk!==kpNowMK()) ? mk : ''; _ofDrvOrd=null; ofDriversRender(); }
+// The last open card was shut: put the list in order again if a save changed it.
+function ofDrvShut(){
+  if(!_ofDrvOrd || kpOpenIds('of-drivers-list').some(function(id){ return id.indexOf('drvh_')===0; })) return;
+  _ofDrvOrd=null; ofDriversRender();
+}
 // What a tour paid the driver: net, so a month total agrees with the "net tour pay"
 // inside each card. Wage only: laid-out money (⛽) went through his hands but never
 // was his pay.
@@ -19836,7 +19841,8 @@ function ofDriversRender(){
   var shown=all.filter(function(p){ return p.sel.length || (isCur && (p.listed || p.hist.some(function(t){ return t._active; }))); });
   shown.forEach(function(p,i){ p._i=i; });
   shown.sort(function(a,b){ return (b.sum.pay-a.sum.pay) || (b.sum.tours-a.sum.tours) || (a._i-b._i); });
-  if(_ofDrvOrd && _ofDrvOrd.mk===selMK){
+  var _openDrv=kpOpenIds('of-drivers-list');
+  if(_ofDrvOrd && _ofDrvOrd.mk===selMK && _openDrv.some(function(id){ return id.indexOf('drvh_')===0; })){
     var at=function(p){ var i=_ofDrvOrd.ids.indexOf(p.uid); return i<0?1e6:i; };
     shown.forEach(function(p,i){ p._i=i; });
     shown.sort(function(a,b){ return (at(a)-at(b)) || (a._i-b._i); });   // newcomers at the end
@@ -19847,7 +19853,6 @@ function ofDriversRender(){
     el.innerHTML=kpTourHistBanner()||('<div class="empty" style="padding:1rem;grid-column:1/-1">'+(isCur?'No drivers / ยังไม่มีคนขับ':'No tours in '+kpMLabel(selMK)+' / ไม่มีทัวร์ในเดือนนี้')+'</div>');
     return;
   }
-  var _openDrv=kpOpenIds('of-drivers-list');
   el.innerHTML = kpTourHistBanner() + shown.map(function(d){
     var key=d.key;
     var esc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');};
@@ -20001,7 +20006,7 @@ function ofDriversRender(){
       : '';
     var tagS='display:inline-block;font-size:10px;font-weight:700;border-radius:8px;padding:1px 6px;margin-left:5px;white-space:nowrap;vertical-align:1px;';
     return '<div class="card" style="margin-bottom:8px">'
-      +'<div onclick="ofToggleMore(\''+wid+'\')" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;cursor:pointer">'
+      +'<div onclick="ofToggleMore(\''+wid+'\');ofDrvShut()" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;cursor:pointer">'
         +'<div style="font-weight:700;font-size:15px;min-width:0"><i class="ti ti-truck" style="color:var(--blue);vertical-align:-2px"></i> '+esc(kpName(d.name||''))+drvPhoneTag(d.name,d.id,d.phone)
           +(d.salary?'<span title="มีเงินเดือนด้วย ดูในแท็บ Payroll / also on a salary, see the Payroll tab" style="'+tagS+'color:#166534;background:#dcfce7">+ เงินเดือน / salary</span>':'')
           +(d.listed?'':'<span title="ไม่อยู่ในรายชื่อคนขับตอนนี้ / not on the driver list now" style="'+tagS+'color:var(--text2);background:var(--bg2)">ไม่อยู่ในรายชื่อ / not on the list</span>')
