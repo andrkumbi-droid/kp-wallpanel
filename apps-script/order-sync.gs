@@ -25,6 +25,15 @@ var KP_COLS = ['orderNo','date','status','paid','prio','products','panelsA','pan
 function doGet() { return _json({ ok: true, service: 'KP Wallpanel Order sync', layout: 'extra-at-N', columns: KP_COLS.length, extraCol: KP_COLS.indexOf('extra') + 1 }); }
 
 function doPost(e) {
+  // One request at a time. Two saves of the same new order arriving together
+  // (office creates it, warehouse taps Packing the same second) both found no
+  // row and both appended one: #313, #537, 1-313 and 5-430 stood twice (19.12.2026).
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(30000); } catch (lockErr) { return _json({ error: 'busy, try again' }); }
+  try { return doPostLocked_(e); } finally { lock.releaseLock(); }
+}
+
+function doPostLocked_(e) {
   try {
     var body = JSON.parse(e.postData.contents);
     if (body.token !== TOKEN) return _json({ error: 'unauthorized' });
