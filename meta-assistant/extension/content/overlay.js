@@ -107,7 +107,7 @@ const KPUI = {
     // ACC = die Kantenprofile; die haben ihren eigenen Rillen-Knopf („ขอบ L · H · U").
     const pmats = mats.filter(m => m !== 'ACC');
     if (pmats.length > 1) pmats.forEach(m => chips.push({
-      label: (m === 'PVC' ? '🔲 ' : '🪵 ') + m, sub: '',
+      label: (m === 'PVC' ? '🔲 ' : (m === 'ASA' ? '☀️ ' : '🪵 ')) + m, sub: '',
       test: i => (i.mat || '').toUpperCase() === m
     }));
     profs.forEach(k => {
