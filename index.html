@@ -9395,7 +9395,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261221001;
+var KP_BUILD = 20261221002;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -22334,7 +22334,7 @@ function whConfirmChange(id){
       var was=_ows.indexOf(W)>=0 ? _was(W) : 'new';
       if(_nws.indexOf(W)<0){ if(was==='packing' || was==='ready' || was==='takeout') _plan[W]={st:'takeout', old:whSig(_oldO, W)}; return; }
       if(was==='new') _plan[W]={st:'new'};
-      else if(whSig(_oldO, W)!==whSig(o, W)) _plan[W]={st:'packing', ph0:o._repackPhotoBase};
+      else if(whSig(_oldO, W)!==whSig(o, W)) _plan[W]={st:'packing', ph0:orderPhotoCount(id,'warehouse',W)};
       else _plan[W]=Object.assign({}, whRec(o, W)||{}, {st:was});
     });
   }
@@ -22604,7 +22604,7 @@ function whCancelCard(o, mode){
   var panels = whItemStr(o, function(i){return i.type==='panel';});
   var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
   var needPh = mode!=='accept' && whCancelNeedsPhoto(o);
-  var pc = needPh ? orderPhotoCount(o.id,'unpack') : 0;
+  var pc = needPh ? (whSplit(o) ? orderPhotoCount(o.id,'unpack',WH_CUR) : orderPhotoCount(o.id,'unpack')) : 0;
   var note = (mode==='seen' && !needPh) ? wtx('cancel_note_new') : wtx('cancel_note_packed');
   var bStyle = 'background:#dc2626;color:#fff;border:none;margin-top:10px;width:100%;min-height:52px;font-size:15px;font-weight:700;-webkit-tap-highlight-color:transparent;touch-action:manipulation'
     + (needPh && !pc ? ';opacity:.45' : '');
@@ -22648,7 +22648,7 @@ function whCancelAccept(btn){
 // Warehouse confirms a cancelled order handled (unpacked or just seen) → clears it
 function whCancelDone(btn){
   var id=btn.getAttribute('data-id'); var o=orders.find(function(x){return x.id===id;}); if(!o) return;
-  var _needPh=whCancelNeedsPhoto(o), _pc=orderPhotoCount(id,'unpack');
+  var _needPh=whCancelNeedsPhoto(o), _pc=whSplit(o) ? orderPhotoCount(id,'unpack',WH_CUR) : orderPhotoCount(id,'unpack');
   if(_needPh && _pc<1){ alert(wtx('cancel_photo_first')); return; }
   if(whSplit(o)){ whCancelDonePart(o, WH_CUR, _needPh, _pc); return; }   // jedes Lager bestätigt selbst
   o.whCancelAck=true; o.whCancelStage='done';
@@ -22677,7 +22677,7 @@ function whCancelPhoto(input, id){
   files.forEach(function(f){
     compressPhotoFile(f, function(dataUrl){
       if(!dataUrl){ fin(false); return; }
-      addOrderPhoto(id, 'unpack', dataUrl, staff, fin);
+      addOrderPhoto(id, 'unpack', dataUrl, staff, fin, whOn() ? WH_CUR : undefined);
     });
   });
 }
@@ -27660,7 +27660,7 @@ function compressPhotoFile(file, cb, maxPx, qual){
 }
 
 // Save one photo for an order. type = 'warehouse' | 'delivery'.
-function addOrderPhoto(orderId, type, dataUrl, by, done){
+function addOrderPhoto(orderId, type, dataUrl, by, done, wh){
   if(!window.fbDB || !orderId || !dataUrl){ if(done) done(false); return; }
   var sid = safeOrderId(orderId);
   var ord = (typeof orders!=='undefined' ? orders.find(function(x){return x.id===orderId;}) : null) || {};
@@ -27668,13 +27668,16 @@ function addOrderPhoto(orderId, type, dataUrl, by, done){
   // sig = Fingerabdruck der Bilddaten, damit dieselbe Aufnahme spaeter als
   // Dublette erkannt wird, ohne alle Bilder herunterladen zu muessen.
   var _sig = ''; try{ _sig = dlPhotoSig(dataUrl); }catch(e){}
-  ref.set({ data:dataUrl, ts:Date.now(), by:by||'', sig:_sig }, function(err){
+  var _rec={ data:dataUrl, ts:Date.now(), by:by||'', sig:_sig };
+  if(wh) _rec.wh = wh;   // Lager, in dem das Foto gemacht wurde
+  ref.set(_rec, function(err){
     if(err){ if(done) done(false); return; }
     // bump the lightweight index
     var idxRef = window.fbDB.ref('photoIndex/'+type+'/'+sid);
     idxRef.transaction(function(cur){
       cur = cur || {id:orderId, n:0};
       cur.id = orderId; cur.n = (parseInt(cur.n)||0) + 1; cur.ts = Date.now();
+      if(wh){ cur.nw = cur.nw || {}; cur.nw[wh] = (parseInt(cur.nw[wh])||0) + 1; }
       cur.zone = ord.zone||cur.zone||''; cur.customer = ord.customer||cur.customer||'';
       return cur;
     }, function(){
@@ -27701,10 +27704,23 @@ function picsSeedSlots(o){
 }
 
 // Count how many photos an order already has (from the index).
-function orderPhotoCount(orderId, type){
+function orderPhotoCount(orderId, type, wh){
   var idx = getPhotoIndex()[type]||{};
   var e = idx[safeOrderId(orderId)];
+  if(wh) return (e && e.nw) ? (parseInt(e.nw[wh])||0) : 0;   // nur Fotos aus diesem Lager
   return e ? (parseInt(e.n)||0) : 0;
+}
+// Kleines Lager-Schild auf einem Foto (nur Fotos, die mit Lagern gemacht wurden).
+function whPhotoTag(p, top){
+  if(!p || !p.wh || typeof whById!=='function') return '';
+  var w=whById(p.wh);
+  return '<div style="position:absolute;'+(top?'top:'+top+'px':'top:3px')+';left:3px;background:'+w.color+';color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:6px">'+_esc(w.name)+'</div>';
+}
+// Zähler je Lager für eine Fotogruppe: "คลัง 1: 2 · คลัง 2: 1"
+function whPhotoSplit(data){
+  var c={}; Object.keys(data||{}).forEach(function(k){ var w=(data[k]||{}).wh; if(w) c[w]=(c[w]||0)+1; });
+  var ks=Object.keys(c); if(!ks.length || typeof whById!=='function') return '';
+  return ' · '+ks.sort().map(function(w){ return '<b style="color:'+whById(w).color+'">'+_esc(whById(w).name)+'</b>: '+c[w]+' 📷'; }).join(' · ');
 }
 
 // ── ALL PICTURES OF ONE ORDER ──────────────────────────────────────────────
@@ -27748,12 +27764,12 @@ function _ofPhotosRender(id,out){
   var eid=String(id).replace(/['\\]/g,''), total=0, h='';
   OF_PHOTO_KINDS.forEach(function(k){
     var data=out[k[0]]||{};
-    var keys=Object.keys(data).sort(function(a,b){ return (data[a].ts||0)-(data[b].ts||0); });
+    var keys=Object.keys(data).sort(function(a,b){ var wa=(data[a]||{}).wh||'', wb=(data[b]||{}).wh||''; if(wa!==wb) return wa<wb?-1:1; return (data[a].ts||0)-(data[b].ts||0); });
     if(k[0]==='unpack' && !keys.length) return;   // only cancelled orders have these
     total+=keys.length;
     h+='<div style="margin-bottom:12px">'
       +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">'
-        +'<span style="font-size:12px;font-weight:800;color:'+k[2]+'">'+k[1]+' <span style="color:var(--text2);font-weight:600">('+keys.length+')</span></span>'
+        +'<span style="font-size:12px;font-weight:800;color:'+k[2]+'">'+k[1]+' <span style="color:var(--text2);font-weight:600">('+keys.length+')'+whPhotoSplit(data)+'</span></span>'
         +(window.ofReadOnly?'':'<button type="button" class="btnsm" style="padding:3px 9px;font-size:11px" onclick="billPickOrderPhoto(\''+eid+'\',\''+k[0]+'\')">＋ เพิ่ม / add</button>')
       +'</div>'
       +(keys.length
@@ -27763,7 +27779,7 @@ function _ofPhotosRender(id,out){
             var tag=(k[0]==='slip'&&p.slip)?'<div style="position:absolute;top:3px;left:3px;background:'+kpSlipColor(p.slip.status)+';color:#fff;font-size:9px;font-weight:700;padding:1px 5px;border-radius:6px">'+kpSlipShort(p.slip)+'</div>':'';
             return '<div style="position:relative">'
               +'<img src="'+p.data+'" onclick="openPhotoLightbox(this.src)" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;cursor:pointer;border:1px solid var(--border)">'
-              +tag
+              +tag+whPhotoTag(p, tag?20:0)
               +((when||p.by)?'<div style="position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:8px;padding:1px 3px;border-radius:0 0 6px 6px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_esc(when)+(p.by?' · '+_esc(p.by):'')+'</div>':'')
             +'</div>';
           }).join('')+'</div>'
@@ -27920,7 +27936,7 @@ function picsToggleOrder(sid){
   if(!window.fbDB){ det.innerHTML='<div style="font-size:12px;color:var(--text2);padding:8px 0">Offline</div>'; return; }
   window.fbDB.ref('orderPhotos/'+picsTab+'/'+sid).once('value', function(snap){
     var data = snap.val()||{};
-    var keys = Object.keys(data).sort(function(a,b){ return (data[a].ts||0)-(data[b].ts||0); });
+    var keys = Object.keys(data).sort(function(a,b){ var wa=(data[a]||{}).wh||'', wb=(data[b]||{}).wh||''; if(wa!==wb) return wa<wb?-1:1; return (data[a].ts||0)-(data[b].ts||0); });
     if(!keys.length){
       // Empty slot (e.g. seeded at order creation) — still offer an upload button
       // so office can add photos manually.
@@ -27939,7 +27955,7 @@ function picsToggleOrder(sid){
         var slipTag = (picsTab==='slip'&&p.slip)?'<div title="'+kpcEsc(p.slip.msg||'')+'" style="position:absolute;top:3px;left:3px;background:'+kpSlipColor(p.slip.status)+';color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:6px">'+kpSlipShort(p.slip)+'</div>':'';
         return '<div style="position:relative">'+
           '<img src="'+p.data+'" onclick="openPhotoLightbox(this.src)" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;cursor:pointer;border:1px solid var(--border)">'+
-          slipTag+
+          slipTag+whPhotoTag(p, slipTag?22:0)+
           '<button type="button" onclick="deleteOrderPhoto(\''+sid+'\',\''+k+'\')" title="Delete / ลบ" style="position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;border:none;background:rgba(220,38,38,0.92);color:#fff;font-size:13px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center">✕</button>'+
           (when?'<div style="position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);color:#fff;font-size:9px;padding:2px 4px;border-radius:0 0 6px 6px;text-align:center">'+when+(p.by?' · '+p.by:'')+'</div>':'')+
         '</div>';
@@ -27993,22 +28009,28 @@ function deleteOrderPhoto(sid, key){
   if(!window.fbDB) return;
   if(!confirm('Delete this photo? / ลบรูปนี้?')) return;
   if(!requireStaffPin('Delete photo / ลบรูป')) return;
-  window.fbDB.ref('orderPhotos/'+picsTab+'/'+sid+'/'+key).remove(function(){
-    var idxRef = window.fbDB.ref('photoIndex/'+picsTab+'/'+sid);
-    idxRef.transaction(function(cur){
-      if(!cur) return cur;
-      cur.n = Math.max(0, (parseInt(cur.n)||0) - 1);
-      if(cur.n<=0) return null; // remove the index entry entirely
-      return cur;
-    }, function(){
-      // reload this order's grid; if it was the last photo, collapse + refresh list
-      var det = document.getElementById('pics-det-'+sid);
-      if(det){ det.style.display='none'; }
-      picsRender();
-      var stillThere = document.getElementById('pics-det-'+sid);
-      if(stillThere) picsToggleOrder(sid);
+  var go=function(pw){
+    window.fbDB.ref('orderPhotos/'+picsTab+'/'+sid+'/'+key).remove(function(){
+      var idxRef = window.fbDB.ref('photoIndex/'+picsTab+'/'+sid);
+      idxRef.transaction(function(cur){
+        if(!cur) return cur;
+        cur.n = Math.max(0, (parseInt(cur.n)||0) - 1);
+        if(pw && cur.nw && cur.nw[pw]) cur.nw[pw] = Math.max(0, (parseInt(cur.nw[pw])||0) - 1);   // Zähler je Lager
+        if(cur.n<=0) return null; // remove the index entry entirely
+        return cur;
+      }, function(){
+        // reload this order's grid; if it was the last photo, collapse + refresh list
+        var det = document.getElementById('pics-det-'+sid);
+        if(det){ det.style.display='none'; }
+        picsRender();
+        var stillThere = document.getElementById('pics-det-'+sid);
+        if(stillThere) picsToggleOrder(sid);
+      });
     });
-  });
+  };
+  // Lager-Fotos: erst nachsehen, aus welchem Lager das Bild ist
+  if(typeof whOn==='function' && whOn()) window.fbDB.ref('orderPhotos/'+picsTab+'/'+sid+'/'+key+'/wh').once('value', function(x){ go(x.val()); }, function(){ go(null); });
+  else go(null);
 }
 function openPhotoLightbox(src){
   var lb=document.getElementById('photo-lightbox'), img=document.getElementById('photo-lightbox-img');
@@ -29763,7 +29785,7 @@ function whPartsClear(o){
 function whDonePart(ord){
   var id=ord.id, W=whPartCur(ord), r=whRec(ord, W)||{};
   var by=(typeof currentStaffName!=='undefined' && currentStaffName) ? currentStaffName : 'Warehouse';
-  if(orderPhotoCount(id,'warehouse') < (parseInt(r.ph0)||0)+1){
+  if(orderPhotoCount(id,'warehouse',W) < (parseInt(r.ph0)||0)+1){
     alert('กรุณาถ่ายรูปของที่แพ็คเสร็จ ('+whName(W)+')\nPlease take a photo of the packed goods ('+whName(W)+').'); return;
   }
   var ci=document.getElementById('ctn-'+id), bi=document.getElementById('bundle-'+id);
@@ -30063,10 +30085,10 @@ function whOrderSave(id){
   if(!moved.length) return;
   // Teile nachziehen: wer schon dran war und etwas dazubekommt oder abgibt, packt nach.
   if(o.status==='packing'){
-    var ph=orderPhotoCount(o.id,'warehouse'), now=whOfOrder(o);
+    var now=whOfOrder(o);
     now.forEach(function(W){ var b=before[W];
       if(!b) whRecWrite(o, W, {st:'new'});
-      else if(b.st==='ready' && b.sig!==whSig(o, W)) whRecWrite(o, W, {st:'packing', ph0:ph}); });
+      else if(b.st==='ready' && b.sig!==whSig(o, W)) whRecWrite(o, W, {st:'packing', ph0:orderPhotoCount(o.id,'warehouse',W)}); });
     Object.keys(before).forEach(function(W){ var b=before[W];
       if(now.indexOf(W)<0 && (b.st==='packing' || b.st==='ready')) whRecWrite(o, W, {st:'takeout', old:b.sig}); });
     try{ whTryFinish(o); }catch(e){}
@@ -30991,7 +31013,7 @@ function whRenderPacking() {
     if(whOn() && whPartSt(o, WH_CUR)==='takeout') return whTakeoutCard(o);
     var panels = whItemStr(o, function(i){return i.type==='panel';});
     var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
-    var pcnt = orderPhotoCount(o.id,'warehouse');
+    var pcnt = whSplit(o) ? orderPhotoCount(o.id,'warehouse',WH_CUR) : orderPhotoCount(o.id,'warehouse');   // geteilt: nur Fotos dieses Lagers
     return '<div class="card" style="margin-bottom:12px'+(o.cantFinish?';background:#fef2f2;border:1.5px solid #fca5a5':'')+'">'+
       (o.cantFinish?'<div style="background:#fee2e2;color:#dc2626;border-radius:var(--rs);padding:5px 9px;font-size:11px;font-weight:800;margin-bottom:8px">'+wtx('tag_cantfinish')+(o.cantFinishReason?' — <span style="font-weight:600">'+o.cantFinishReason+'</span>':'')+'</div>':'')+
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'+
@@ -31109,7 +31131,7 @@ function whCapturePackPhoto(input, id){
           try{ whRenderPacking(); }catch(e){}
           try{ whRender(); }catch(e){}   // refresh the Packed list too (photo count)
         }
-      });
+      }, whOn() ? WH_CUR : undefined);   // Lager des Geräts
     });
   });
 }
@@ -31136,7 +31158,7 @@ function whBackToPacking(btn) {
   var _oldSt=ord.status;
   if(whSplit(ord)){
     // Nur dieser Teil geht zurück; die anderen Lager bleiben, wie sie sind.
-    var _W=whPartCur(ord), _sn=whSnap(ord), _ph={ph0:orderPhotoCount(id,'warehouse')};
+    var _W=whPartCur(ord), _sn=whSnap(ord), _ph={ph0:orderPhotoCount(id,'warehouse',whPartCur(ord))};
     if(_oldSt==='packing'){ whRecWrite(ord, _W, Object.assign({}, _sn[_W]||{}, {st:'packing'}, _ph)); whRender(); whRenderPacking(); ofRenderOrders(); return; }
     ord.status='packing'; addStatusLog(ord, 'packing', 'Warehouse'); auditStatus(id,_oldSt,'packing','Warehouse');
     whRestore(ord, _sn, _W, 'packing', _ph);
@@ -31262,7 +31284,7 @@ function whAcceptBtnSafe(btn) {
     addStatusLog(ord, 'packing', _by);
     auditStatus(id,_oldSt,'packing',_by);
   }
-  if(whSplit(ord)) whRecWrite(ord, whPartCur(ord), {st:'packing', by:_by, ph0:orderPhotoCount(id,'warehouse')});
+  if(whSplit(ord)) whRecWrite(ord, whPartCur(ord), {st:'packing', by:_by, ph0:orderPhotoCount(id,'warehouse',whPartCur(ord))});
   addLog('Order '+id+' accepted', '+');
   whRender();
   ofRenderOrders();
@@ -39547,8 +39569,10 @@ function saveReplacement(){
     return;
   }
 
+  // Lager an: Ersatzware wie eine normale Bestellung einem Lager zuteilen.
+  try{ if(whOn()){ whAssign(rep); syncOrders(); } }catch(e){ console.error('whAssign claim', e); }
   // Stock: the goods going out are deducted once; broken goods return only if ticked.
-  items.forEach(function(it){ if(it.type==='extra') return; try{ stockBucketDeduct(it.code, it.qty, it.grade, it.cutLen); }catch(e){} addLog(it.code+' -'+it.qty+' pcs (claim '+repId+')','-'); });
+  items.forEach(function(it){ if(it.type==='extra') return; try{ stockBucketDeduct(it.code, it.qty, it.grade, it.cutLen, it.wh); }catch(e){} addLog(it.code+' -'+it.qty+' pcs (claim '+repId+')','-'); });
   if(restock) broken.forEach(function(b){ try{ stockBucketAdd(b.code, b.qty, (b.grade==='C'?'C':'B'), b.cutLen); }catch(e){} addLog(b.code+' +'+b.qty+' pcs (returned '+repId+')','+'); });
   try{ syncStockItems(); }catch(e){}
 
