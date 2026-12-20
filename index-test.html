@@ -9395,7 +9395,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261221002;
+var KP_BUILD = 20261221003;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -30028,6 +30028,188 @@ function whStockSave(){
   try{ stAudit('count', st.code, txt.join(' · '), {wh:d}); }catch(e){}
   whModalClose(); try{ mgStock(); }catch(e){}
 }
+
+// ═══ Zählliste je Lager (21.12.2026) ═══════════════════════════════════════
+// André zählt selbst, Lager für Lager, per Sprache oder Tippen. Jede Zeile wird
+// SOFORT gebucht, mit Uhrzeit. Korrektur = gezählt − Ware offener Bestellungen,
+// die schon abgebucht ist, aber noch im Regal liegt − App-Bestand dieses Lagers,
+// alles im selben Moment. Bestellungen davor oder danach stören so nicht.
+// Nur Grade A; B und Zuschnitte bleiben wie gehabt. Runde = Tag: whCount/<Tag>/<Lager>/<Code>.
+var _whCnt={W:null, day:null, rec:{}, ref:null, undo:[], filter:''}, _whRec=null;
+function whCntWho(){ return (typeof currentStaffName!=='undefined' && currentStaffName) || (((staffList||[]).find(function(x){ return x.id===currentStaffId; })||{}).name) || 'Office'; }
+// Gespeicherter Lagerwert ohne Kappung (nur so stimmt die Differenz).
+function whCntRaw(st, W){
+  if(W!==whMain()) return whShare(st, W);
+  var o=0; whList().forEach(function(w){ if(w.id!==W) o+=whShare(st, w.id); });
+  return (parseInt(st.qty)||0)-o;
+}
+// Ware eines Lagerteils: 'shelf' liegt noch im Regal, 'packing' wird gerade gepackt, '' ist weg.
+function whCntSt(o, P){
+  if(whOn()){ var s=whPartSt(o, P); return s==='new'?'shelf':(s==='packing'?'packing':''); }
+  return o.status==='new'?'shelf':(o.status==='packing'?'packing':'');
+}
+// Ein Durchlauf über alle Bestellungen: Code → {res, busy} für Lager W.
+function whCntResMap(W){
+  var m={};
+  (typeof orders!=='undefined'?orders:[]).forEach(function(o){
+    if(!o || o.status==='cancelled' || !o._stockDeducted) return;
+    whLines(o).forEach(function(li){
+      if(li.grade==='B' || li.grade==='C') return;
+      var q=parseInt(li.qty)||0, fq=li.whFetch?(parseInt(li.whFetchQty)||0):0, P=whOfLine(o, li);
+      var mine=(P===W ? q-fq : 0) + (li.whFetch===W ? fq : 0);
+      if(mine<=0) return;
+      var s=whCntSt(o, P); if(!s) return;
+      var k=ofNormCode(li.code), e=m[k]||(m[k]={res:0, busy:[]});
+      if(s==='shelf') e.res+=mine; else if(e.busy.indexOf(o.id)<0) e.busy.push(o.id);
+    });
+  });
+  return m;
+}
+function whCntItems(){
+  return (typeof stockItems!=='undefined'?stockItems:[]).filter(function(s){ return s && s.code && !s._incomingOnly && s.type!=='clip' && !/^CLIP/i.test(s.code); })   // Clips zählt keiner Stück für Stück
+    .slice().sort(function(a,b){ return String(a.code).localeCompare(String(b.code), 'en', {numeric:true}); });
+}
+function whCntFind(code){ var k=ofNormCode(code); if(!k) return null; return whCntItems().find(function(s){ return ofNormCode(s.code)===k; })||null; }
+function whCntId(code){ return 'whcnt-'+String(code).replace(/[^A-Za-z0-9]/g,'_'); }
+// "KP 36 120, L7 50" / "K PVC 9 30 Stück" → [{code,n}]
+function whCntParse(txt){
+  var t=String(txt||'').replace(/\./g,'').replace(/ชิ้น|แผ่น|อัน/g,' ').replace(/\b(st(ü|ue)ck|stk|pcs|pieces?|mal)\b/gi,' ');
+  var tk=t.split(/[\s,;:=]+/).filter(Boolean), out=[], bad=[], i=0;
+  while(i<tk.length){
+    if(/^\d+$/.test(tk[i])){ bad.push(tk[i]); i++; continue; }
+    var code=tk[i]; i++;
+    while(!/\d/.test(code) && i<tk.length){ code+=tk[i]; i++; }
+    if(i<tk.length && /^\d+$/.test(tk[i])){ out.push({code:code, n:parseInt(tk[i],10)}); i++; }
+    else bad.push(code);
+  }
+  return {pairs:out, bad:bad};
+}
+function whCntDlg(W){
+  if(!whStockUI()) return;
+  _whCnt.W = W || _whCnt.W || whMain();
+  var day=kpTodayStr();
+  if(_whCnt.ref && _whCnt.day!==day){ try{ _whCnt.ref.off(); }catch(e){} _whCnt.ref=null; _whCnt.rec={}; }
+  _whCnt.day=day;
+  if(!_whCnt.ref && window.fbDB){
+    _whCnt.ref=window.fbDB.ref('whCount/'+day);
+    _whCnt.ref.on('value', function(s){ _whCnt.rec=s.val()||{}; if(document.getElementById('whcnt-list')) whCntList(); });
+  }
+  var w=whById(_whCnt.W), mic=!!(window.SpeechRecognition||window.webkitSpeechRecognition), lang=localStorage.getItem('kpCntLang')||'de-DE';
+  whModal('<div style="position:sticky;top:-16px;margin:-16px -16px 0;padding:16px 16px 8px;background:var(--bg);z-index:2;border-bottom:1px solid var(--border)">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:17px;font-weight:800">🔢 นับสต็อก / Count list</span>'
+        +'<button type="button" class="btnsm" onclick="whCntClose()">✕</button></div>'
+      +'<div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">'+whList().map(function(x){ var on=x.id===_whCnt.W;
+          return '<button type="button" class="btnsm" style="font-weight:800;'+(on?'background:'+x.color+';color:#fff;border-color:'+x.color:'color:'+x.color+';border-color:'+x.color)+'" onclick="whCntDlg(\''+x.id+'\')">'+_esc(x.name)+(x.id===whMain()?' ★':'')+'</button>'; }).join('')+'</div>'
+      +'<div id="whcnt-prog" style="font-size:12px;color:var(--text2);margin-bottom:6px"></div>'
+      +'<div style="display:flex;gap:6px">'
+        +'<input id="whcnt-in" autocomplete="off" autocapitalize="characters" placeholder="KP036 120 · พูด/พิมพ์ say/type" style="flex:1;min-width:0;padding:10px;font-size:16px;border:2px solid '+w.color+';border-radius:10px" oninput="whCntFilter(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();whCntGo();}">'
+        +(mic?'<button type="button" id="whcnt-mic" class="btnsm" style="font-size:18px;padding:6px 10px" onclick="whCntMic()">🎤</button>'
+             +'<select onchange="localStorage.setItem(\'kpCntLang\',this.value)" style="width:auto;padding:4px;font-size:12px;border-radius:8px">'+[['de-DE','DE'],['th-TH','TH'],['en-US','EN']].map(function(l){ return '<option value="'+l[0]+'"'+(l[0]===lang?' selected':'')+'>'+l[1]+'</option>'; }).join('')+'</select>':'')
+        +'<button type="button" class="btnsm" style="font-size:15px;padding:6px 12px" onclick="whCntGo()">✓</button></div>'
+      +'<div id="whcnt-msg" style="font-size:13px;margin-top:6px"></div>'
+    +'</div>'
+    +'<div style="font-size:11px;color:var(--text2);margin:8px 0">นับเฉพาะของบนชั้น ไม่นับกล่องที่แพ็คแล้ว · Grade A เท่านั้น · แต่ละบรรทัดบันทึกทันที<br>Count loose goods on the shelf, not packed cartons · Grade A only · every line is saved at once with the time, orders coming in meanwhile are fine.</div>'
+    +'<div id="whcnt-list"></div>', true);
+  whCntList(); whCntMsg('');
+  setTimeout(function(){ var i=document.getElementById('whcnt-in'); if(i && !_whRec) i.focus(); }, 60);
+}
+function whCntClose(){ whCntMicStop(); whModalClose(); try{ mgStock(); }catch(e){} }
+function whCntFilter(v){
+  var f=String(v||'').trim().split(/\s+/)[0]||'';
+  _whCnt.filter=/[A-Za-z]/.test(f) ? f.toUpperCase().replace(/[\s.\-_]/g,'') : '';
+  whCntList();
+}
+function whCntList(){
+  var el=document.getElementById('whcnt-list'); if(!el) return;
+  var W=_whCnt.W, rec=(_whCnt.rec||{})[W]||{}, f=_whCnt.filter, items=whCntItems(), rm=whCntResMap(W), done=0;
+  items.forEach(function(s){ if(rec[_fbKey(s.code)]) done++; });
+  var pr=document.getElementById('whcnt-prog');
+  if(pr) pr.innerHTML='<b style="color:'+whById(W).color+'">'+_esc(whName(W))+'</b> · นับแล้ว / counted <b>'+done+'</b> / '+items.length+' · '+_esc(_whCnt.day);
+  var rows=items.filter(function(s){ return !f || String(s.code).toUpperCase().replace(/[\s.\-_]/g,'').indexOf(f)===0 || ofNormCode(s.code).replace(/-/g,'').indexOf(f)===0; });
+  el.innerHTML=rows.map(function(s){
+    var k=_fbKey(s.code), r=rec[k], e=rm[ofNormCode(s.code)]||{res:0,busy:[]}, exp=whCntRaw(s, W)+e.res, id=whCntId(s.code), c=String(s.code).replace(/['\\]/g,'');
+    return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)'+(r?';background:rgba(22,163,74,.08)':'')+'">'
+      +'<div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">'+_esc(s.code)+(e.busy.length?' <span style="color:#b45309;font-size:12px">⏳ กำลังแพ็ค / packing</span>':'')+'</div>'
+        +'<div style="font-size:11px;color:var(--text2)">ควรมี / expected '+exp.toLocaleString()+(e.res?' <span style="color:#1d4ed8">(รวม '+e.res+' ของออเดอร์ที่ยังไม่แพ็ค / incl. '+e.res+' for open orders)</span>':'')+'</div>'
+        +(r?'<div style="font-size:12px;color:#166534;font-weight:800">✓ '+r.n+' · '+_esc(r.time||'')+(r.d?' ('+(r.d>0?'+':'')+r.d+')':'')+(r.by?' · '+_esc(r.by):'')+'</div>':'')+'</div>'
+      +'<input type="number" inputmode="numeric" min="0" id="'+id+'" style="width:78px;padding:8px;font-size:16px;border:1.5px solid var(--border);border-radius:8px" onkeydown="if(event.key===\'Enter\'){event.preventDefault();whCntRow(\''+c+'\');}">'
+      +'<button type="button" class="btnsm" style="padding:7px 10px" onclick="whCntRow(\''+c+'\')">✓</button></div>';
+  }).join('') || '<div style="padding:12px;color:var(--text2);text-align:center">— ไม่พบ / no match —</div>';
+}
+function whCntMsg(h){
+  var el=document.getElementById('whcnt-msg'); if(!el) return;
+  el.innerHTML=(h||'')+(_whCnt.undo.length?' <button type="button" class="btnsm" style="padding:2px 8px;font-size:11px;margin-left:4px" onclick="whCntUndo()">↩ ย้อน / undo</button>':'');
+}
+// Eine Zählung buchen. Gibt {ok,msg} zurück.
+function whCntSave(code, n){
+  var W=_whCnt.W, st=whCntFind(code);
+  if(!st) return {ok:false, msg:'<span style="color:#dc2626">❌ '+_esc(code)+' ไม่พบ / not found</span>'};
+  n=parseInt(n,10); if(isNaN(n) || n<0) return {ok:false, msg:'<span style="color:#dc2626">❌ '+_esc(st.code)+' ?</span>'};
+  var e=whCntResMap(W)[ofNormCode(st.code)]||{res:0,busy:[]};
+  if(e.busy.length && !confirm('⏳ '+st.code+' กำลังแพ็คอยู่ ('+e.busy.join(', ')+')\nนับหลังแพ็คเสร็จจะถูกกว่า — บันทึกเลยไหม?\n\nBeing packed right now. Counting after packing is safer — save anyway?'))
+    return {ok:false, msg:'⏸ '+_esc(st.code)+' — นับทีหลัง / count later'};
+  var app=whCntRaw(st, W), exp=app+e.res, d=n-exp;
+  if(Math.abs(d)>=20 && Math.abs(d)>Math.max(1,exp)*0.5 && !confirm(st.code+' · '+whName(W)+'\nควรมี / expected '+exp+' → นับได้ / counted '+n+'\nต่างมาก ถูกต้องไหม? / Big difference — correct?'))
+    return {ok:false, msg:'⏸ '+_esc(st.code)+' — ไม่ได้บันทึก / not saved'};
+  var k=_fbKey(st.code), prev=((_whCnt.rec||{})[W]||{})[k]||null;
+  if(d){ st.qty=Math.max(0,(parseInt(st.qty)||0)+d); stockTxn(st,'qty',d); whShareAdd(st, W, d); }
+  var now=new Date(), r={n:n, app:app, res:e.res, d:d, at:now.getTime(), by:whCntWho(),
+    time:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')};
+  _whCnt.rec[W]=_whCnt.rec[W]||{}; _whCnt.rec[W][k]=r;
+  if(window.fbDB) window.fbDB.ref('whCount/'+_whCnt.day+'/'+W+'/'+k).set(r);
+  var wd={}; wd[W]=d;
+  try{ stAudit('count', st.code, whName(W)+': '+exp+' → '+n+(e.res?' (open orders '+e.res+')':'')+(d?' · '+(d>0?'+':'')+d:' · ='), {wh:wd, counted:n, res:e.res}); }catch(x){}
+  _whCnt.undo.push({code:st.code, W:W, d:d, k:k, prev:prev, day:_whCnt.day});
+  return {ok:true, msg:'<span style="color:#166534;font-weight:700">✓ '+_esc(st.code)+' · '+_esc(whName(W))+': '+n+(d?' ('+(d>0?'+':'')+d+')':' (=)')+'</span>'};
+}
+function whCntRow(code){
+  var el=document.getElementById(whCntId(code)); if(!el || el.value==='') return;
+  var r=whCntSave(code, el.value);
+  whCntMsg(r.msg); if(r.ok){ el.value=''; whCntList(); }
+}
+function whCntGo(txt){
+  var inp=document.getElementById('whcnt-in'), t=(txt!=null)?txt:(inp?inp.value:'');
+  if(!String(t).trim()) return;
+  var p=whCntParse(t);
+  // Nur ein Code ohne Zahl → zur Zeile springen und dort tippen.
+  if(!p.pairs.length && p.bad.length===1 && txt==null){
+    var st=whCntFind(p.bad[0]);
+    if(st){ _whCnt.filter=String(st.code).toUpperCase().replace(/[\s.\-_]/g,''); whCntList(); if(inp) inp.value=''; var el=document.getElementById(whCntId(st.code)); if(el) el.focus(); return; }
+  }
+  var msgs=p.pairs.map(function(x){ return whCntSave(x.code, x.n).msg; });
+  p.bad.forEach(function(b){ msgs.push('<span style="color:#dc2626">❌ '+_esc(b)+' ?</span>'); });
+  if(txt!=null) msgs.unshift('<span style="color:var(--text2)">🎤 „'+_esc(t)+'“</span>');
+  if(inp) inp.value=''; _whCnt.filter='';
+  whCntMsg(msgs.join('<br>')); whCntList();
+  if(inp && !_whRec) inp.focus();
+}
+function whCntUndo(){
+  var u=_whCnt.undo[_whCnt.undo.length-1]; if(!u) return;
+  if(!confirm('↩ '+u.code+' · '+whName(u.W)+'\nยกเลิกการนับล่าสุด? / Undo the last count?')) return;
+  _whCnt.undo.pop();
+  var st=_stockFind(u.code);
+  if(st && u.d){ st.qty=Math.max(0,(parseInt(st.qty)||0)-u.d); stockTxn(st,'qty',-u.d); whShareAdd(st, u.W, -u.d); }
+  if(window.fbDB) window.fbDB.ref('whCount/'+u.day+'/'+u.W+'/'+u.k).set(u.prev||null);
+  if(_whCnt.rec[u.W]){ if(u.prev) _whCnt.rec[u.W][u.k]=u.prev; else delete _whCnt.rec[u.W][u.k]; }
+  var wd={}; wd[u.W]=-u.d;
+  try{ stAudit('count', u.code, whName(u.W)+' undo '+(u.d>0?'-':'+')+Math.abs(u.d), {wh:wd}); }catch(x){}
+  whCntMsg('↩ '+_esc(u.code)+' ย้อนแล้ว / undone'); whCntList();
+}
+// 🎤 Freihändig: jeder gesprochene Satz ("KP 36 120") wird sofort gebucht.
+function whCntMicStop(){ var r=_whRec; _whRec=null; if(r){ try{ r.stop(); }catch(e){} } var b=document.getElementById('whcnt-mic'); if(b) b.style.background=''; }
+function whCntMic(){
+  if(_whRec){ whCntMicStop(); return; }
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return;
+  var r=new SR(); r.lang=localStorage.getItem('kpCntLang')||'de-DE'; r.continuous=true; r.interimResults=false;
+  r.onresult=function(ev){
+    if(!document.getElementById('whcnt-in')){ whCntMicStop(); return; }
+    for(var i=ev.resultIndex;i<ev.results.length;i++) if(ev.results[i].isFinal) whCntGo(ev.results[i][0].transcript);
+  };
+  r.onerror=function(ev){ var er=ev&&ev.error||'error'; if(er==='not-allowed'||er==='service-not-allowed'||er==='audio-capture'){ whCntMicStop(); } if(er!=='no-speech') whCntMsg('🎤 '+_esc(er)); };
+  r.onend=function(){ if(_whRec===r && document.getElementById('whcnt-in')){ try{ r.start(); }catch(e){ whCntMicStop(); } } };
+  _whRec=r;
+  try{ r.start(); var b=document.getElementById('whcnt-mic'); if(b) b.style.background='#fee2e2'; whCntMsg('🎤 พูดได้เลย / speak: „KP 36 120“'); }catch(e){ _whRec=null; }
+}
 function whTransferBtn(){
   var snap=_whDlgSnap; if(!snap) return;
   var f=document.getElementById('wht-from').value, t=document.getElementById('wht-to').value, q=parseInt(document.getElementById('wht-qty').value,10)||0;
@@ -30107,6 +30289,7 @@ function whMgBar(){
     +(!whOn() && whStockUI() ? '<span style="background:#fef3c7;color:#92400e;border-radius:8px;padding:2px 8px;font-weight:800">🔢 นับสต็อก / counting</span>' : '')
     +(whStockUI()? whList().map(function(w){ return '<span style="background:'+w.color+';color:#fff;border-radius:8px;padding:2px 8px;font-weight:800">'+_esc(w.name)+(w.id===whMain()?' ★':'')+(w.packs===false?' · สำรอง':'')+'</span>'; }).join('')
            : '<span style="color:var(--text2)">🏭 แยกคลัง: ปิดอยู่ / per-warehouse stock: off</span>')
+    +(whStockUI() && (kpCanManage() || window.ofStockEdit) ? '<button type="button" class="btnsm" style="padding:2px 10px;font-weight:800;background:#fef3c7;color:#92400e;border-color:#f59e0b" onclick="whCntDlg()">🔢 นับ / count list</button>' : '')
     +(kpCanManage()?'<button type="button" class="btnsm" style="padding:2px 8px" onclick="whCfgDlg()">⚙️</button>':'')+'</div>';
 }
 var _whCfgDraft=null;
