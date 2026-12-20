@@ -122,6 +122,10 @@
   .items { border-top: 1px solid #2a2d3a; padding-top: 8px; margin-top: 6px; }
   .item { display: flex; justify-content: space-between; padding: 2px 0; }
   .item-code { font-weight: 700; }
+  .whother { opacity: .45; }
+  .whtag { font-size: 11px; font-weight: 800; margin-left: 6px; }
+  .whwhere { font-size: 11px; margin-left: 8px; background: rgba(255,255,255,.12); border-radius: 6px; padding: 0 5px; font-weight: 700; }
+  .whfetch { background: #fef3c7; color: #92400e; border-radius: 8px; padding: 3px 8px; font-weight: 900; font-size: 14px; margin: 2px 0 4px; }
   .item-qty { color: #00b894; font-weight: 700; }
 
   .clips { font-size: 12px; color: #aaa; margin-top: 6px; background: #0f1117; padding: 5px 8px; border-radius: 5px; }
@@ -177,7 +181,7 @@
 
 <div class="header">
   <div>
-    <div class="logo">📦 KP Wallpanel — Warehouse</div>
+    <div class="logo">📦 KP Wallpanel — Warehouse <span id="whcur" style="display:none;color:#fff;border-radius:10px;padding:2px 12px;margin-left:8px"></span></div>
     <div class="logo-sub"><span class="dot"></span>Live real-time</div>
   </div>
   <div style="text-align:right">
@@ -242,7 +246,50 @@ try {
   }
 } catch(e){ }
 // SEASON ROOT — must match index.html (reads orders from v2/). See index.html.
-var SEASON = 'v2';
+// Testseite warehouse-display-test.html liest den abgeschotteten Testbereich.
+var KP_TEST = /\/warehouse-display-test\.html$/i.test(location.pathname);
+var SEASON = KP_TEST ? 'lagertest' : 'v2';
+// ── Lager (ab 12/2026): ?wh=2 = Display von Lager 2, ohne Angabe Lager 1. Aus, bis
+// whConfig.enabled gesetzt ist (Testseite immer an). Regeln wie in index.html.
+var WH_CUR = (function(){ try{ var v=new URLSearchParams(location.search).get('wh'); if(v){ v=String(v).toUpperCase(); return v.charAt(0)==='L'?v:'L'+v; } }catch(e){} return 'L1'; })();
+var WH_DEFAULT = {enabled:false, main:'L2', list:[{id:'L1',name:'คลัง 1',color:'#2563eb',packs:true},{id:'L2',name:'คลัง 2',color:'#ea580c',packs:true},{id:'L3',name:'คลัง 3',color:'#64748b',packs:false}]};
+var whConfig=null, whStock={}, _lastOrders={}, whParts={}, _ordersLoaded=false;
+var WH_PROD={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1};
+function whCfg(){ var c=whConfig; return (c && c.list && (Array.isArray(c.list)?c.list:Object.values(c.list)).length) ? c : WH_DEFAULT; }
+function whOn(){ return KP_TEST || !!(whConfig && whConfig.enabled); }
+function whList(){ var l=whCfg().list; return (Array.isArray(l)?l:Object.values(l)).filter(function(w){ return w && w.id; }); }
+function whMain(){ var c=whCfg(), l=whList(); return (c.main && l.some(function(w){return w.id===c.main;})) ? c.main : ((l[0]||{}).id||'L2'); }
+function whById(id){ return whList().find(function(w){ return w.id===id; }) || {id:id,name:String(id||'?'),color:'#64748b'}; }
+function whNo(id){ return String(id||'').replace(/^L/i,''); }
+function whEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function whOfLine(o,li){ return (li && li.wh) || (o && o.wh) || whMain(); }
+function whOfOrder(o){ var s=[]; (o.lineItems||[]).forEach(function(li){ if(!li||!WH_PROD[li.type]||!li.code||!(parseInt(li.qty)>0)) return; var w=whOfLine(o,li); if(s.indexOf(w)<0) s.push(w); }); if(!s.length) s.push(o.wh||whMain()); return s; }
+// Teil-Status je Lager: Knoten whParts/<Order>/<Lager>, gilt nur bei gen = o.whGen (wie in index.html).
+function whKey(o){ return String((o&&o.id)||'').replace(/[^a-zA-Z0-9]/g,'_'); }
+function whRec(o,W){ var m=whParts[whKey(o)], r=m&&m[W]; return (r && (parseInt(r.gen)||0)===(parseInt(o.whGen)||0)) ? r : null; }
+function whSplit(o){ return whOn() && whOfOrder(o).length>1; }
+function whPackIds(){ return whList().filter(function(w){ return w.packs!==false; }).map(function(w){ return w.id; }); }
+function whLines(o){ return (o.lineItems||[]).filter(function(li){ return li && WH_PROD[li.type] && li.code && (parseInt(li.qty)||0)>0; }); }
+function whLegacy(o){ return whOn() && !o.wh && whLines(o).length>0 && whLines(o).every(function(li){ return !li.wh; }); }
+function whPartSt(o,W){
+  var g=o.status; if(g==='cancelled') return 'cancelled';
+  var r=whRec(o,W); if(r && r.st==='takeout') return 'takeout';
+  if(['ready','loaded','shipped','delivered'].indexOf(g)>=0) return 'ready'; if(g==='new') return 'new';
+  if(!whSplit(o)) return 'packing';
+  if(r && r.st && r.st!=='gone') return r.st;
+  return (o.instoreAutoDeliver && W===whMain()) ? 'packing' : 'new';
+}
+function whHasPart(o,W){
+  if(whOfOrder(o).indexOf(W)>=0) return true;
+  var r=whRec(o,W); if(r && r.st==='takeout') return true;
+  if(whLegacy(o) && !o.instoreAutoDeliver) return whPackIds().indexOf(W)>=0;
+  var cr=o.changeReq; if(cr && cr.status==='pending' && cr.oldItems) return whOfOrder({lineItems:cr.oldItems, wh:o.wh}).indexOf(W)>=0;
+  return false;
+}
+function whCxSt(o,W){ if(!whSplit(o)) return o.whCancelStage==='unpack' ? 'unpack' : 'new'; var r=whRec(o,W); return (r && r.cx) || 'new'; }
+function whQty(st,W){ if(!st) return 0; var tot=Math.max(0,parseInt(st.qty)||0), wq=st.wq||{}; if(W!==whMain()) return Math.min(tot,Math.max(0,parseInt(wq[W])||0)); var o=0; whList().forEach(function(w){ if(w.id!==W) o+=Math.max(0,parseInt(wq[w.id])||0); }); return Math.max(0,tot-o); }
+function whWhere(code){ var k=String(code||'').toUpperCase().trim(), st=whStock[k]; if(!st) return ''; var w=whList().filter(function(x){ return whQty(st,x.id)>0; }); if(!w.length) return ''; return '<span class="whwhere">'+w.map(function(x){ return '<b style="color:'+x.color+'">'+whNo(x.id)+'</b>'; }).join('·')+'</span>'; }
+function whHead(){ var el=document.getElementById('whcur'); if(!el) return; if(!whOn()){ el.style.display='none'; return; } var w=whById(WH_CUR); el.style.display='inline-block'; el.style.background=w.color; el.textContent='📍 '+w.name; }
 var _rootDb = firebase.database();
 var db = { ref: function(p){ return _rootDb.ref(SEASON + '/' + (p == null ? '' : p)); } };
 
@@ -366,7 +413,7 @@ function tvMark(i) {
 function buildItems(o, cls) {
   var li = o.lineItems||[];
   var panels = li.filter(function(i){return i.type==='panel';});
-  var edges = li.filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='pvc';});
+  var edges = li.filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge'||i.type==='pvc';});
   // Lose Clips (Stueck) und gekaufte Clip-Packs (Packungen) sind zwei Dinge mit
   // zwei Einheiten. Zusammengezaehlt kam hier "302" heraus, wo 300 Clips und
   // 2 Packs im Karton liegen muessen — der Orders-Tab zeigt es laengst getrennt.
@@ -375,13 +422,23 @@ function buildItems(o, cls) {
   var big = cls==='new'||cls==='packing';
   var sz = big ? 'font-size:20px;font-weight:900' : 'font-size:13px';
   var html = '<div class="items">';
-  panels.forEach(function(i){ html+='<div class="item" style="padding:4px 0"><span class="item-code" style="'+sz+'">'+i.code+tvMark(i)+'</span><span class="item-qty" style="'+sz+'">'+i.qty+' pcs</span></div>'; });
+  // Lager an: eigene Zeilen gross, Zeilen anderer Lager grau mit Lagername, dahinter
+  // klein, in welchen Lagern der Code liegt. "Aus Lager 3 holen" deutlich in Gelb.
+  function row(i, label){
+    var on=whOn(), W=on?(whLegacy(o)?WH_CUR:whOfLine(o,i)):null, mine=!on||W===WH_CUR;
+    var s=mine?sz:'font-size:13px';
+    var tag=(on && !mine)?' <span class="whtag" style="color:'+whById(W).color+'">'+whEsc(whById(W).name)+'</span>':'';
+    var fetch=(on && mine && i.whFetch)?'<div class="whfetch">📦 ไปเอาที่ '+whEsc(whById(i.whFetch).name)+(i.whFetchQty?' ×'+i.whFetchQty:'')+' / fetch from '+whEsc(whById(i.whFetch).name)+'</div>':'';
+    html+='<div class="item'+(mine?'':' whother')+'" style="padding:4px 0"><span class="item-code" style="'+s+'">'+label+i.code+tvMark(i)+tag+(on?whWhere(i.code):'')+'</span><span class="item-qty" style="'+s+'">'+i.qty+' pcs</span></div>'+fetch;
+  }
+  panels.forEach(function(i){ row(i,''); });
   edges.forEach(function(i){
-    var t=i.type==='lcorner'?'L-Corner':i.type==='utrim'?'U-Trim':i.type==='ttrim'?'H-Profile':'PVC';
-    html+='<div class="item" style="padding:4px 0"><span class="item-code" style="'+sz+'">'+t+' '+i.code+'</span><span class="item-qty" style="'+sz+'">'+i.qty+' pcs</span></div>';
+    var t=i.type==='lcorner'?'L-Corner':(i.type==='utrim'||i.type==='uedge')?'U-Trim':(i.type==='ttrim'||i.type==='tedge')?'H-Profile':'PVC';
+    row(i, t+' ');
   });
   html+='</div>';
-  if(clips>0) html+='<div class="clips" style="'+(big?'font-size:16px':'')+'">📎 Clips: <strong>'+clips.toLocaleString()+' pcs</strong></div>';
+  if(whOn() && o.wh && o.wh!==WH_CUR && (clips>0||clipPacks>0)) html+='<div class="whother" style="font-size:12px">📎 '+whEsc(whById(o.wh).name)+'</div>';
+  else if(clips>0) html+='<div class="clips" style="'+(big?'font-size:16px':'')+'">📎 Clips: <strong>'+clips.toLocaleString()+' pcs</strong></div>';
   if(clipPacks>0) html+='<div class="clips" style="'+(big?'font-size:16px':'')+'">🛍️ Clip packs / คลิปแพ็ค: <strong>'+clipPacks.toLocaleString()+'</strong></div>';
   if(o.noClips && !clips && !clipPacks) html+='<div class="clips" style="color:#fca5a5;font-weight:800;'+(big?'font-size:16px':'')+'">🚫 No clips / ไม่เอาคลิป</div>';
   // Extra work on the order — cutting, a special job. It used to live only in the
@@ -419,21 +476,30 @@ function cancelCard(o){
 }
 
 function render(orders) {
+  _lastOrders=orders||{}; whHead();
   var nw=[], pk=[], rd=[], changeOrders=[], cancels=[];
   var newSet=new Set(), changeSet=new Set(), cancelSet=new Set();
   Object.values(orders||{}).forEach(function(o) {
     if(!o||!o.id) return;
+    if(whOn() && !whHasPart(o, WH_CUR)) return;   // dieses Lager packt nichts davon
     if(o.status==='cancelled'){
-      if(o.whCancelStage && o.whCancelStage!=='done' && !o.whCancelAck){ cancels.push(o); cancelSet.add(o.id); }
+      if(o.whCancelStage && o.whCancelStage!=='done' && !o.whCancelAck && (!whOn() || whCxSt(o, WH_CUR)!=='done')){ cancels.push(o); cancelSet.add(o.id); }
       return;
     }
+    if(whOn() && whPartSt(o, WH_CUR)==='takeout'){ pk.push(o); return; }   // nach Änderung: wieder auspacken
     if(o.changeReq && o.changeReq.status==='pending') { changeSet.add(o.id); changeOrders.push(o); return; }
+    if(whOn() && (o.status==='new'||o.status==='packing')){
+      var ps=whPartSt(o, WH_CUR);
+      if(ps==='new'){ nw.push(o); newSet.add(o.id); } else if(ps==='packing') pk.push(o); else rd.push(o);
+      return;
+    }
     if(o.status==='new') { nw.push(o); newSet.add(o.id); }
     else if(o.status==='packing') pk.push(o);
     else if(o.status==='ready') rd.push(o);
   });
-  var cancelNew=cancels.filter(function(o){ return o.whCancelStage!=='unpack'; });
-  var cancelUnpack=cancels.filter(function(o){ return o.whCancelStage==='unpack'; });
+  var cxOf=function(o){ return whOn() ? whCxSt(o, WH_CUR) : (o.whCancelStage==='unpack' ? 'unpack' : 'new'); };
+  var cancelNew=cancels.filter(function(o){ return cxOf(o)!=='unpack'; });
+  var cancelUnpack=cancels.filter(function(o){ return cxOf(o)==='unpack'; });
   // Pin change-requests to the TOP of the NEW column so they can't be missed
   nw = changeOrders.concat(nw);
 
@@ -516,7 +582,17 @@ function render(orders) {
 // otherwise the listener is rejected once and never retried.
 (window.kpAuthEnsure ? kpAuthEnsure('tv',{prompt:'locked'}) : firebase.auth().signInAnonymously())
   .then(function(){
-    db.ref('orders').on('value', function(snap){ render(snap.val()||{}); });
+    // Erst rendern, wenn die Bestellungen da sind — sonst hält der Alarm alles für neu.
+    db.ref('orders').on('value', function(snap){ _ordersLoaded=true; render(snap.val()||{}); });
+    // Bestand je Code für die kleine "1·2·3"-Anzeige — erst laden, wenn Lager an ist.
+    var _whStockOn=false;
+    db.ref('whConfig').on('value', function(snap){
+      whConfig=snap.val()||null; if(_ordersLoaded) render(_lastOrders);
+      if(whOn() && !_whStockOn){ _whStockOn=true;
+        db.ref('whParts').on('value', function(s3){ whParts=s3.val()||{}; if(_ordersLoaded) render(_lastOrders); });
+        db.ref('stockItems').on('value', function(s2){ var m={}; Object.values(s2.val()||{}).forEach(function(st){ if(st&&st.code) m[String(st.code).toUpperCase().trim()]=st; }); whStock=m; if(_ordersLoaded) render(_lastOrders); });
+      }
+    });
     // Nobody ever touches the wall display, so without this it keeps running the code
     // it was loaded with for weeks. Same appVersion node the app uses (every device
     // that opens a newer index.html raises `build`, Management → "Reload all devices"

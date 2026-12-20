@@ -2,6 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script>
+/* TESTSEITE: index-test.html ist eine 1:1-Kopie dieser Datei. Unter diesem Namen
+   arbeitet sie auf eigenen Daten (lagertest/), eigenem localStorage (Praefix lt:),
+   ohne Google Sheet, Website-Spiegel, Tax Invoice und Service Worker. */
+var KP_TEST = /\/index-test\.html$/i.test(location.pathname);
+if(KP_TEST){ (function(){ try{
+  var S=Storage.prototype, g=S.getItem, st=S.setItem, r=S.removeItem;
+  S.getItem=function(k){ return g.call(this,'lt:'+k); };
+  S.setItem=function(k,v){ return st.call(this,'lt:'+k,v); };
+  S.removeItem=function(k){ return r.call(this,'lt:'+k); };
+}catch(e){} })(); }
+</script>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
@@ -13,6 +25,11 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.5.0/dist/tabler-icons.min.css">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
+.whother{color:#9ca3af;font-weight:400}.whother small{font-weight:700;font-size:10px}
+.whwhere{font-size:10px;margin-left:4px;background:rgba(148,163,184,.16);border:1px solid rgba(148,163,184,.35);border-radius:6px;padding:0 4px;font-weight:600;white-space:nowrap}
+.whfetch{color:#b45309;background:#fef3c7;border-radius:6px;padding:0 5px;font-weight:800;font-size:11px;white-space:nowrap}
+.whsplit{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;font-weight:700;margin:-4px 0 8px;color:var(--text2)}
+.whsplit span{border:1.5px solid;border-radius:8px;padding:1px 6px;background:var(--bg);font-weight:600}
 :root{
   --bg:#ffffff;--bg2:#f5f5f5;--border:#e5e5e5;
   --text:#111111;--text2:#5a5a5a;--text3:#808080;
@@ -879,7 +896,7 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
     // products, stock, configs) was copied root → v2/ once via REST.
     // To start the NEXT fresh season later, bump this to 'v3' (and re-copy
     // the shared nodes). Same Firebase project/DB — only the path changes.
-    const SEASON = 'v2';
+    const SEASON = KP_TEST ? 'lagertest' : 'v2';
     const _rootDb = firebase.database();
     const db = { ref: function(p){ return _rootDb.ref(SEASON + '/' + (p == null ? '' : p)); } };
 
@@ -983,7 +1000,9 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
     window.fbRemove = removeFromFB;
     window.fbUpdate = updateFB;
     window.fbDB = db;
-    window.fbRootDb = _rootDb;   // true DB root (no season prefix) — for public website mirror at pub/
+    window.fbRootDb = !KP_TEST ? _rootDb : { ref: function(p){ p = p || '';   // test page: pub/ → lagertest/_pub
+      return p.indexOf('.info')===0 ? _rootDb.ref(p) : _rootDb.ref('lagertest/_pub/' + p); } };
+    window.fbTrueRoot = _rootDb;   // true DB root (no season prefix) — for public website mirror at pub/
     try{ window.fbStorage = firebase.storage(); }catch(e){}
     // Der Bucket nimmt aus dem Browser keine Uploads an (CORS, seit Wochen).
     // Die Storage-Bibliothek wiederholt einen gescheiterten Upload aber von sich
@@ -1011,7 +1030,7 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
       db.ref('appVersion').on('value', function(snap) {
         try{ kpVersionCheck(snap.val()||{}); }catch(e){}
       });
-      db.ref('managerPin').on('value', function(snap) {
+      (KP_TEST ? _rootDb.ref('v2/managerPin') : db.ref('managerPin')).on('value', function(snap) {   // test page: the real PIN, read-only
         if(snap.val() && snap.val().pin) managerPin = snap.val().pin;
       });
       // Who is off which day — the wall calendar of the office. Planning only, it
@@ -1375,6 +1394,17 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
         addrFix = snap.val() || {};
         try{ (orders||[]).forEach(function(o){ o._addrSig=''; }); }catch(e){}   // parses are cached per order
         try{ if(typeof _tmapRender==='function' && _tmapTid && _tmapMap) _tmapRender(); }catch(e){}
+      });
+      // Lager-Einstellung (Liste, Hauptlager, an/aus). Fehlt sie, gilt WH_DEFAULT (aus).
+      // Lager-Teile (Status je Lager) — eigener Knoten, wird nie über syncOrders geschrieben.
+      db.ref('whParts').on('value', function(snap) {
+        window.whPartsMap = snap.val() || {};
+        try{ if(typeof whOn==='function' && whOn()) whPartsChanged(); }catch(e){}
+      });
+      db.ref('whConfig').on('value', function(snap) {
+        window.whConfig = snap.val() || null;
+        try{ whMgBar(); }catch(e){}
+        try{ if(typeof whRender==='function' && document.getElementById('s-warehouse') && document.getElementById('s-warehouse').classList.contains('active')) whRender(); }catch(e){}
       });
       db.ref('soldOut').on('value', function(snap) {
         soldOut = snap.val() || {};
@@ -1982,6 +2012,7 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
   </div>
   <div class="view active" id="mgv-stock"><div class="sec">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><div class="stit" style="margin-bottom:0">Stock / สต็อก</div><div style="display:flex;gap:6px"><button type="button" class="btnsm" onclick="mgCleanup()" style="background:#fee2e2;color:#dc2626;border-color:#fee2e2"><i class="ti ti-trash"></i> Cleanup</button><button type="button" class="btnsm btnsmp" onclick="openSM(null)"><i class="ti ti-plus"></i> Add</button></div></div>
+    <div id="wh-mgbar"></div>
     <div style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">WPC Wall Panels</div>
     <div class="card" id="mg-panels" style="max-height:none;overflow:visible"><div class="empty" style="padding:1rem;font-size:13px">No panels yet</div></div>
     <div id="mg-title-pvc2" style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;margin-top:8px;display:none">PVC CEILING</div>
@@ -3396,6 +3427,7 @@ body.dark #kp-goal-bg .kpg{opacity:.75}
   <div class="header"><button type="button" class="back-btn" onclick="back()"><i class="ti ti-arrow-left"></i></button><div style="flex:1"><div class="h-title">Warehouse / คลังสินค้า</div><div class="h-sub" id="wh-logged-in-name">KP Wallpanel</div></div><button type="button" id="wh-viewas-btn" onclick="go('warehouse-login')" title="Open as a colleague / เข้าแทนเพื่อนร่วมงาน" style="display:none;background:none;border:0.5px solid var(--border);border-radius:var(--rs);padding:6px 10px;font-size:12px;font-weight:500;cursor:pointer;color:var(--text2);flex-shrink:0">👁</button></div>
   <!-- Shown only while an office user works inside a colleague's warehouse view. -->
   <div id="wh-actas" style="display:none;background:#fef3c7;color:#92400e;border-bottom:1px solid #fcd34d;padding:8px 12px;font-size:12px;font-weight:700"></div>
+  <div id="wh-curbar" style="display:none;color:#fff;padding:7px 12px;font-size:14px;font-weight:800"></div>
   <div class="tabs t3">
     <button type="button" class="tab active" onclick="wht('topack')" id="wht-topack"><span data-k="tab_topack">To Pack / แพ็คสินค้า</span> <span class="tc tcw" id="wh-tp">0</span></button>
     <button type="button" class="tab" onclick="wht('packing')" id="wht-packing"><span data-k="tab_packing">Packing</span> <span class="tc" style="background:#dbeafe;color:#1d4ed8" id="wh-pkgcnt">0</span></button>
@@ -4948,7 +4980,7 @@ const GL='#D1FAE5',GT='#065F46',OL='#FEF3C7',OT='#92400E';
 
 // ── SERVICE WORKER + OFFLINE ──
 if('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/kp-wallpanel/sw.js').catch(function(){});
+  if(!KP_TEST) navigator.serviceWorker.register('/kp-wallpanel/sw.js').catch(function(){});
   // A new worker announces every deploy to all open windows (see sw.js). Since
   // 06.08.2026 that is an announcement and nothing else: the window puts the blue bar
   // up and stays where it is. Whoever sits in front of it decides when to reload.
@@ -6463,6 +6495,7 @@ function mgCleanup() {
 function mgRender(){mgStock();mgIncoming();mgDrivers();mgRenderStaff();mgRevenue();try{agRenderIfOpen();}catch(e){}try{invAutoSnap();}catch(e){}}
 
 function mgStock(){
+  try{ whMgBar(); }catch(e){}
   const TRIM_TYPES=['lcorner','utrim','ttrim','pvc'];
   // Incoming per code from containers still on the way (not yet at warehouse): pcs + CTN.
   const _incoming={}, _incCtn={}, _incPer={};
@@ -6484,7 +6517,7 @@ function mgStock(){
     if(s._incomingOnly){
       return `<div class="srow" style="background:#eff6ff"><div style="flex:1"><div style="display:flex;align-items:center;gap:6px;margin-bottom:2px"><span class="scode">${s.code}</span><span class="badge" style="background:#dbeafe;color:#1d4ed8">🚢 Incoming</span></div><div style="font-size:11px;color:var(--text2)">auto-added on arrival${_incCtn[s.code]>0?' · '+_incCtn[s.code]+' CTN':''}</div></div><div style="width:78px;text-align:right;font-size:14px;font-weight:600;color:var(--blue)">+${s.qty.toLocaleString()}</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:var(--text2)">0</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:var(--text2)">0</div><button type="button" class="btnsm" onclick="openSM('${s.code}')" title="Add now / เพิ่มตอนนี้"><i class="ti ti-plus"></i></button></div>`;
     }
-    const threshold=lowOverride||(TRIM_TYPES.includes(s.type)?50:LOW);const b=parseInt(s.damaged)||0;const c=parseInt(s.precut)||0;const lowA=s.qty<threshold;return `<div class="srow"><div style="flex:1"><div style="display:flex;align-items:center;gap:6px;margin-bottom:2px"><span class="scode">${s.code}</span><span class="badge ${lowA?'blow':'bok'}">${lowA?'Low':'OK'}</span>${_incoming[s.code]>0?`<span class="badge" style="background:#dbeafe;color:#1d4ed8" title="Incoming / กำลังมา">🚢 +${_incoming[s.code].toLocaleString()}${_incCtn[s.code]>0?' · '+_incCtn[s.code]+' CTN':''}</span>`:''}</div>${s.notes?`<div style="font-size:11px;color:var(--text2)">${s.notes}</div>`:''}</div><div style="width:78px;text-align:right;font-size:14px;font-weight:600;color:${lowA?'var(--red,#ef4444)':'var(--text)'}">${s.qty.toLocaleString()}</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:${b>0?'var(--orange)':'var(--text2)'}">${b.toLocaleString()}</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:${c>0?'#7c3aed':'var(--text2)'}">${c.toLocaleString()}</div><button type="button" class="btnsm" onclick="openSM('${s.code}')"><i class="ti ti-pencil"></i></button></div>`;}).join('');
+    const threshold=lowOverride||(TRIM_TYPES.includes(s.type)?50:LOW);const b=parseInt(s.damaged)||0;const c=parseInt(s.precut)||0;const lowA=s.qty<threshold;return `<div class="srow"><div style="flex:1"><div style="display:flex;align-items:center;gap:6px;margin-bottom:2px"><span class="scode">${s.code}</span><span class="badge ${lowA?'blow':'bok'}">${lowA?'Low':'OK'}</span>${_incoming[s.code]>0?`<span class="badge" style="background:#dbeafe;color:#1d4ed8" title="Incoming / กำลังมา">🚢 +${_incoming[s.code].toLocaleString()}${_incCtn[s.code]>0?' · '+_incCtn[s.code]+' CTN':''}</span>`:''}</div>${s.notes?`<div style="font-size:11px;color:var(--text2)">${s.notes}</div>`:''}${whStockLine(s)}</div><div style="width:78px;text-align:right;font-size:14px;font-weight:600;color:${lowA?'var(--red,#ef4444)':'var(--text)'}">${s.qty.toLocaleString()}</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:${b>0?'var(--orange)':'var(--text2)'}">${b.toLocaleString()}</div><div style="width:64px;text-align:right;font-size:14px;font-weight:600;color:${c>0?'#7c3aed':'var(--text2)'}">${c.toLocaleString()}</div><button type="button" class="btnsm" onclick="openSM('${s.code}')"><i class="ti ti-pencil"></i></button></div>`;}).join('');
   var _asaRows=_withVirt('panel').filter(function(s){ return kpIsAsa(s.code); }).concat(_withVirt('lcorner').filter(function(s){ return kpIsAsaEdge(s.code); }));
   document.getElementById('mg-panels').innerHTML=rl(_withVirt('panel').filter(function(s){ return !kpIsAsa(s.code); }));
   document.getElementById('mg-lcorner').innerHTML=rl(_withVirt('lcorner').filter(function(s){ return !kpIsAsaEdge(s.code); }));
@@ -9362,7 +9395,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261220002;
+var KP_BUILD = 20261221001;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -11959,6 +11992,13 @@ function ofSelSalesMonth(m) { ofSalesMonth = m; ofRenderSales(); }
 
 function addStatusLog(order, newStatus, byName) {
   if(!order.statusLog) order.statusLog = [];
+  // Lager: Teil-Status (whParts) gilt nur für eine "Runde". Fängt die Bestellung neu an
+  // (→ new, Storno, zurück aus ready), zählt o.whGen hoch und alte Einträge verfallen.
+  try{ if(typeof whOn==='function' && whOn()){
+    var _pv=order.statusLog.length ? order.statusLog[order.statusLog.length-1].status : order.status;
+    if(newStatus!==_pv && (newStatus==='new' || newStatus==='cancelled' || _pv==='cancelled'
+        || (newStatus==='packing' && ['ready','loaded','shipped','delivered'].indexOf(_pv)>=0))) order.whGen=(parseInt(order.whGen)||0)+1;
+  } }catch(e){}
   const now = new Date();
   const ts = now.getHours().toString().padStart(2,'0')+':'+now.getMinutes().toString().padStart(2,'0');
   const today = now.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
@@ -13016,7 +13056,8 @@ function ofCreate(){
     if(_dsNum>0){ try{ revOrders.push({rid:'r'+Date.now(),id:o.id,cust:o.customer,amt:_dsNum,date:_dsToday,zone:o.zone,month:mkey(new Date().toISOString())}); addLog('Instore sale '+o.id+': '+_dsNum.toLocaleString()+' ฿','+'); syncRevOrders(); }catch(e){} }
     _insPayId=no; _insPayTotal=_dsNum;
   }
-  {var _PROD={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1};o.lineItems.forEach(function(li){if(!_PROD[li.type])return;var _q=parseInt(li.qty)||0;if(!li.code||!_q)return;if(!stockBucketDeduct(li.code,_q,li.grade,li.cutLen))(o._stockMiss=o._stockMiss||[]).push(li.code);addLog(li.code+' -'+_q+' pcs'+(li.grade==='B'?' (B)':'')+' (order '+no+')','-');});}
+  try{ if(whOn()) whAssign(o); }catch(e){ console.error('whAssign', e); }
+  {var _PROD={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1};o.lineItems.forEach(function(li){if(!_PROD[li.type])return;var _q=parseInt(li.qty)||0;if(!li.code||!_q)return;if(!stockBucketDeduct(li.code,_q,li.grade,li.cutLen,li.wh))(o._stockMiss=o._stockMiss||[]).push(li.code);addLog(li.code+' -'+_q+' pcs'+(li.grade==='B'?' (B)':'')+' (order '+no+')','-');});}
   var _acNew=orders.filter(function(o){return o.status!=='delivered'&&o.status!=='cancelled';});var _cntEl=document.getElementById('of-cnt');_cntEl.textContent=_acNew.length;_cntEl.style.display=_acNew.length>0?'':'none';ofUpdPrioCnt();addLog('Order '+no+' created','+');try{pushSend('warehouse','📦 New Order: '+no, zone+' · '+panStr, {tag:'new-order'});}catch(e){}
   ['of-no','of-cust','of-phone','of-province','of-loc','of-contact-ch','of-contact-name','of-deliveround','of-reqdate','of-reqnote','of-paste'].forEach(x=>{var _e=document.getElementById(x);if(_e)_e.value='';});document.getElementById('of-addr').value='';document.getElementById('of-clip-packs').value='';
   // A prepayment left in the box would silently attach itself to the NEXT order.
@@ -13648,6 +13689,7 @@ function ofOrderCard(o, sfx){
   var _clipPacks=(o.lineItems||[]).reduce(function(a,i){return i.type==='clips'?a+(parseInt(i.qty)||0):a;},0);
   if(o.salesBrand) s += '<div style="font-size:12px;font-weight:800;color:#8a6d1f;background:#fbf3d9;border:1px solid #ecd78f;border-radius:var(--rs);padding:3px 9px;margin:3px 0;display:inline-block">🤝 '+(o.salesNo?_esc(o.salesNo)+' · ':'Sales: ')+_esc(o.salesBrand)+(o.salesSeller?' · '+_esc(o.salesSeller):'')+'</div> ';
   if(o._stockMiss && o._stockMiss.length && o.status!=='cancelled') s += '<div style="font-size:12px;font-weight:700;color:#dc2626;background:#fee2e2;border-radius:var(--rs);padding:4px 8px;margin:3px 0;display:inline-block">⚠ ไม่ได้หักสต็อก / stock NOT deducted: '+o._stockMiss.map(function(x){return _esc(String(x));}).join(', ')+' — รหัสไม่ตรงกับสต็อก / code not in the stock list</div>';
+  try{ s += whOrderBox(o); }catch(e){}
   s += '<div style="display:flex;align-items:flex-start;gap:8px;margin-top:4px">'
     +'<div style="font-size:13px;flex:1;min-width:0">'+o.panels+(o.lcorner&&o.lcorner!=='—'?' · '+o.lcorner:'')+(o.clips&&o.clips>0?' · 📎 '+o.clips+' clips':'')+((o.noClips&&!(o.clips>0))?' · 🚫 No clips / ไม่เอาคลิป':'')+(_clipPacks>0?' · 🛍️ '+_clipPacks+' คลิปแพ็ค / clip pack'+(_clipPacks>1?'s':''):'')+(o.ctn&&o.ctn>0?' <span style="background:#DCFCE7;color:#16A34A;border-radius:12px;padding:2px 8px;font-size:11px;font-weight:600;margin-left:4px">📦 '+o.ctn+' CTN</span>':'')+(o.bundle&&o.bundle>0?' <span style="background:#fff7ed;color:#ea580c;border-radius:12px;padding:2px 8px;font-size:11px;font-weight:600;margin-left:4px">🧶 '+o.bundle+' มัด</span>':'')+'</div>'
     +'<button type="button" class="btnsm" onclick="ofCopyPack(\''+o.id+'\',this)" title="Copy pack list / คัดลอก" style="flex-shrink:0;padding:4px 8px"><i class="ti ti-copy"></i></button>'
@@ -21740,6 +21782,7 @@ function saveEM(){const o=orders.find(x=>x.id===editId);if(!o)return;const old=o
   if(emExtra) emItems.push(emExtra);
   var emDisc=parseFloat((document.getElementById('em-discount')||{}).value)||0;
   if(emDisc>0) emItems.push({type:'discount',code:'Discount / ส่วนลด',qty:1,unitPrice:-emDisc,amount:-emDisc});
+  try{ whCarry(o.lineItems, emItems, o); }catch(e){}
   o.lineItems=emItems;
   o.panels=emPa.length?emPa.join(' · '):'—';
   o.lcorner=emLa.length?emLa.join(' · '):'—';
@@ -22219,6 +22262,7 @@ function submitCO(){
     if(li.type==='panel')pa.push(li.code+' × '+li.qty+gradeTag(li.grade, li.cutLen));
     else if(li.type==='lcorner'||li.type==='tedge'||li.type==='uedge'||li.type==='ttrim'||li.type==='utrim')la.push(li.code+' × '+li.qty);
   });
+  try{ whCarry(oldItems, newItems, o); }catch(e){}
   o.lineItems=newItems;
   o.panels=pa.length?pa.join(' · '):'—';
   o.lcorner=la.length?la.join(' · '):'—';
@@ -22274,10 +22318,31 @@ function whConfirmChange(id){
   // current photo count as a baseline so whDonePacking demands at least one more.
   o._repackPhotoBase = (typeof orderPhotoCount==='function')?orderPhotoCount(id,'warehouse'):0;
   var _oldSt=o.status;
+  // Lager: jeder Teil für sich — unverändert bleibt, wie er war; geändert → neu packen
+  // (mit neuem Foto); ein Lager, das nichts mehr liefert → "auspacken".
+  var _plan=null;
+  if(whOn()){
+    var _cr=o.changeReq, _oldO={lineItems:_cr.oldItems||[], wh:o.wh, status:_oldSt}, _ows=whOfOrder(_oldO), _nws=whOfOrder(o), _osp=_ows.length>1;
+    var _was=function(W){
+      if(['ready','loaded','shipped','delivered'].indexOf(_oldSt)>=0) return 'ready';
+      if(_oldSt==='new') return 'new';
+      var r=whRec(o, W); if(_osp && r && r.st && r.st!=='gone') return r.st;
+      return _osp ? ((o.instoreAutoDeliver && W===whMain()) ? 'packing' : 'new') : 'packing';
+    };
+    _plan={};
+    _ows.concat(_nws.filter(function(W){ return _ows.indexOf(W)<0; })).forEach(function(W){
+      var was=_ows.indexOf(W)>=0 ? _was(W) : 'new';
+      if(_nws.indexOf(W)<0){ if(was==='packing' || was==='ready' || was==='takeout') _plan[W]={st:'takeout', old:whSig(_oldO, W)}; return; }
+      if(was==='new') _plan[W]={st:'new'};
+      else if(whSig(_oldO, W)!==whSig(o, W)) _plan[W]={st:'packing', ph0:o._repackPhotoBase};
+      else _plan[W]=Object.assign({}, whRec(o, W)||{}, {st:was});
+    });
+  }
   o.status='packing';
   try{ whPackerSel[o.id]=[]; }catch(e){}   // re-pick who did the re-pack
   addStatusLog(o,'packing',who);
   auditStatus(o.id,_oldSt,'packing',who);
+  if(_plan){ Object.keys(_plan).forEach(function(W){ whRecWrite(o, W, _plan[W]); }); try{ whTryFinish(o); }catch(e){} }
   o._editTs=Date.now();
   syncOrders();ofRenderOrders();whRender();try{whRenderPacking();}catch(e){}try{mgRender();}catch(e){}
 }
@@ -22382,6 +22447,15 @@ function whRender() {
   var packed = orders.filter(function(o){ return o.status==='ready' || o.status==='loaded'; });
   // Cancelled orders awaiting warehouse acknowledgement (shown in To Pack, no sound)
   var cancelNew = orders.filter(function(o){ return o.status==='cancelled' && o.whCancelStage==='new' && !o.whCancelAck; });
+  // Lager: dieses Gerät sieht nur Bestellungen, an denen sein Lager packt.
+  if(whOn()){
+    var _W=WH_CUR;
+    pendingChanges = pendingChanges.filter(function(o){ return whHasPart(o,_W); });
+    toPack = orders.filter(function(o){ return (o.status==='new'||o.status==='packing') && !(o.changeReq && o.changeReq.status==='pending') && whHasPart(o,_W) && whPartSt(o,_W)==='new'; }).sort(function(a,b){ return (b.priority?1:0)-(a.priority?1:0); });
+    packed = orders.filter(function(o){ return whHasPart(o,_W) && (o.status==='ready'||o.status==='loaded'||(o.status==='packing' && whPartSt(o,_W)==='ready')); });
+    cancelNew = orders.filter(function(o){ return o.status==='cancelled' && o.whCancelStage && o.whCancelStage!=='done' && !o.whCancelAck && whHasPart(o,_W) && whCxSt(o,_W)==='new'; });
+  }
+  try{ whCurBar(); }catch(e){}
 
   // Update count
   var tpEl = document.getElementById('wh-tp');
@@ -22390,7 +22464,7 @@ function whRender() {
   if(pkEl) pkEl.textContent = packed.length;
 
   // Update packing count (incl. cancelled orders being unpacked)
-  var pkgCnt = orders.filter(function(o){return o.status==='packing';}).length + orders.filter(function(o){return o.status==='cancelled' && o.whCancelStage==='unpack' && !o.whCancelAck;}).length;
+  var pkgCnt = whPackingOrders().length + whCancelUnpackList().length;
   var pkgEl = document.getElementById('wh-pkgcnt');
   if(pkgEl) pkgEl.textContent = pkgCnt;
 
@@ -22430,18 +22504,18 @@ function whRender() {
       tpList.innerHTML = '<div class="empty"><i class="ti ti-checks" style="font-size:40px;display:block;margin-bottom:8px;color:var(--green)"></i>'+wtx('all_packed')+'</div>';
     } else {
       tpList.innerHTML = cancelHTML + changeHTML + toPack.map(function(o) {
-        var panels = (o.lineItems||[]).filter(function(i){return i.type==='panel';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
-        var edges = (o.lineItems||[]).filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
+        var panels = whItemStr(o, function(i){return i.type==='panel';});
+        var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
         return '<div class="card"'+(o.priority?' style="border-left:5px solid #7c3aed"':'')+'>'+
           (o.priority?'<div style="background:#f3e8ff;color:#7c3aed;border-radius:var(--rs);padding:4px 8px;font-size:11px;font-weight:800;margin-bottom:6px">⭐ PRIORITY / สำคัญมาก'+(o.priorityReason?' — <span style="font-weight:600">'+o.priorityReason+'</span>':'')+'</div>':'')+
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'+
           '<span style="font-size:18px;font-weight:700">'+(o.priority?'⭐ ':'')+o.id+'</span>'+
           '<span style="display:flex;align-items:center;gap:8px">'+kpcOrderBubble(o.id)+'<span class="badge bpacking">'+wtx('badge_topack')+'</span></span></div>'+
-          '<div style="font-size:12px;color:var(--text2);margin-bottom:10px">'+zoneBadge(o.zone)+(o.ctn?' <span style="color:var(--green);font-weight:700">📦 '+o.ctn+' CTN</span>':'')+(o.bundle?' <span style="color:#ea580c;font-weight:700">🧶 '+o.bundle+' มัด</span>':'')+' · sticker: '+o.id+'</div>'+
+          whPartHint(o)+'<div style="font-size:12px;color:var(--text2);margin-bottom:10px">'+zoneBadge(o.zone)+(o.ctn?' <span style="color:var(--green);font-weight:700">📦 '+o.ctn+' CTN</span>':'')+(o.bundle?' <span style="color:#ea580c;font-weight:700">🧶 '+o.bundle+' มัด</span>':'')+' · sticker: '+o.id+'</div>'+
           '<div class="pklist">'+
           '<div class="pkrow"><span class="pklbl">'+wtx('lbl_panels')+'</span><span class="pkval">'+panels+'</span></div>'+
           '<div class="pkrow"><span class="pklbl">'+wtx('lbl_edges')+'</span><span class="pkval">'+edges+'</span></div>'+
-          whClipRows(o)+
+          whClipRowsFor(o)+
           '</div>'+
           '<button type="button" class="btn" style="background:#fdcb6e;color:#1a1d27;border:none;margin-top:10px;margin-bottom:6px;width:100%;min-height:52px;font-size:15px;font-weight:700;-webkit-tap-highlight-color:transparent;touch-action:manipulation" onclick="whAcceptBtnSafe(this)" data-id="'+o.id+'"><i class="ti ti-hand-stop"></i> '+wtx('btn_accept')+'</button>'+
           '</div>';
@@ -22453,7 +22527,7 @@ function whRender() {
   var pkList = document.getElementById('wh-pklist');
   if(pkList) {
     var _pkdQ = ((document.getElementById('wh-search-pkd')||{}).value||'').trim().toLowerCase();
-    var _allPacked = orders.filter(function(o){ return o.status==='ready'||o.status==='loaded'; });
+    var _allPacked = packed;   // Lager: schon oben je Lager gefiltert
     var recentPacked = _pkdQ
       ? _allPacked.filter(function(o){ return (o.id||'').toLowerCase().indexOf(_pkdQ)>=0||(o.customer||'').toLowerCase().indexOf(_pkdQ)>=0||(o.zone||'').toLowerCase().indexOf(_pkdQ)>=0||(o.panels||'').toLowerCase().indexOf(_pkdQ)>=0; }).reverse()
       : _allPacked.slice(-50).reverse();
@@ -22464,17 +22538,17 @@ function whRender() {
     } else {
       pkList.innerHTML = recentPacked.map(function(o) {
         var pcnt = (typeof orderPhotoCount==='function')?orderPhotoCount(o.id,'warehouse'):0;
-        var panels = (o.lineItems||[]).filter(function(i){return i.type==='panel';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
-        var edges = (o.lineItems||[]).filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
+        var panels = whItemStr(o, function(i){return i.type==='panel';});
+        var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
         return '<div class="card card-done">'+
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'+
           '<span style="font-size:16px;font-weight:700">'+o.id+'</span>'+
           '<span class="badge bready">'+wtx('badge_ready')+'</span></div>'+
-          '<div style="font-size:11px;color:var(--text2);margin-bottom:8px">'+o.zone+'</div>'+
+          whPartHint(o)+'<div style="font-size:11px;color:var(--text2);margin-bottom:8px">'+o.zone+'</div>'+
           '<div class="pklist">'+
           '<div class="pkrow"><span class="pklbl">'+wtx('lbl_panels')+'</span><span class="pkval">'+panels+'</span></div>'+
           '<div class="pkrow"><span class="pklbl">'+wtx('lbl_edges')+'</span><span class="pkval">'+edges+'</span></div>'+
-          whClipRows(o)+(o.ctn?'<div class="pkrow" style="background:#f0fdf4;border-radius:var(--rs);margin-top:4px"><span class="pklbl" style="font-weight:700">📦 CTN</span><span class="pkval" style="font-weight:800;color:var(--green);font-size:16px">'+o.ctn+' ลัง</span></div>':'')+(o.bundle?'<div class="pkrow" style="background:#fff7ed;border-radius:var(--rs);margin-top:4px"><span class="pklbl" style="font-weight:700">🧶 Bundle</span><span class="pkval" style="font-weight:800;color:#ea580c;font-size:16px">'+o.bundle+' มัด</span></div>':'')+
+          whClipRowsFor(o)+(o.ctn?'<div class="pkrow" style="background:#f0fdf4;border-radius:var(--rs);margin-top:4px"><span class="pklbl" style="font-weight:700">📦 CTN</span><span class="pkval" style="font-weight:800;color:var(--green);font-size:16px">'+o.ctn+' ลัง</span></div>':'')+(o.bundle?'<div class="pkrow" style="background:#fff7ed;border-radius:var(--rs);margin-top:4px"><span class="pklbl" style="font-weight:700">🧶 Bundle</span><span class="pkval" style="font-weight:800;color:#ea580c;font-size:16px">'+o.bundle+' มัด</span></div>':'')+
           '</div>'+
           // Add-photo field — e.g. after an order was changed / re-packed
           '<input type="file" accept="image/*" capture="environment" id="whcam-'+o.id+'" style="display:none" onchange="whCapturePackPhoto(this,\''+o.id+'\')">'+
@@ -22510,7 +22584,7 @@ function wht(t){
 }
 
 function whPack(id){const o=wOrders.find(x=>x.id===id);if(!o)return;const ord=orders.find(x=>x.id===id);if(ord&&ord.status==='new'){alert('Please accept order first / กดรับออเดอร์ก่อน');return;}const now=new Date();o.packed=false;o.packing=true;o.packingAt='Today '+now.getHours().toString().padStart(2,'0')+':'+now.getMinutes().toString().padStart(2,'0');if(ord)ord.status='packing';if(!dAllOrders.find(x=>x.id===id)){const src=orders.find(x=>x.id===id);if(src){dAllOrders.push({id:src.id,customer:src.customer,phone:src.phone,address:src.address,boxes:src.boxes,panels:src.panels,lcorner:src.lcorner,clips:src.clips});dAllOrders.sort((a,b)=>reg(a.id).s-reg(b.id).s);}}if(!dStatus[id])dStatus[id]='ready';addLog('Order '+id+' packing','+');if(ord){addStatusLog(ord,'packing','Warehouse');}whRender();ofRenderOrders();syncOrders();syncWOrders();}
-function whUnpack(id){const o=wOrders.find(x=>x.id===id);if(!o)return;o.packed=false;o.packedAt=null;const ord=orders.find(x=>x.id===id);if(ord)ord.status='new';whRender();ofRenderOrders();syncOrders();syncWOrders();try{ if(ord) sheetsSyncOrder(ord); }catch(e){}}
+function whUnpack(id){const o=wOrders.find(x=>x.id===id);if(!o)return;o.packed=false;o.packedAt=null;const ord=orders.find(x=>x.id===id);if(ord){ if(whSplit(ord)){ var _W=whPartCur(ord), _sn=whSnap(ord), _o=ord.status; ord.status=Object.keys(_sn).some(function(W){ return W!==_W && _sn[W].st!=='new'; })?'packing':'new'; if(ord.status!==_o) addStatusLog(ord, ord.status, (typeof currentStaffName!=='undefined'&&currentStaffName)||'Warehouse'); if(ord.status==='packing') whRestore(ord, _sn, _W, 'new'); } else ord.status='new'; }whRender();ofRenderOrders();syncOrders();syncWOrders();try{ if(ord) sheetsSyncOrder(ord); }catch(e){}}
 
 // ── CANCELLED-ORDER WAREHOUSE ACKNOWLEDGEMENT ──
 // A cancelled order surfaces (silently, no sound) in the warehouse so staff can act
@@ -22527,8 +22601,8 @@ function whCancelNeedsPhoto(o){
   return (o.statusLog||[]).some(function(e){ return e && ['packing','ready','loaded'].indexOf(e.status)>=0; });
 }
 function whCancelCard(o, mode){
-  var panels = (o.lineItems||[]).filter(function(i){return i.type==='panel';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
-  var edges = (o.lineItems||[]).filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
+  var panels = whItemStr(o, function(i){return i.type==='panel';});
+  var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
   var needPh = mode!=='accept' && whCancelNeedsPhoto(o);
   var pc = needPh ? orderPhotoCount(o.id,'unpack') : 0;
   var note = (mode==='seen' && !needPh) ? wtx('cancel_note_new') : wtx('cancel_note_packed');
@@ -22564,7 +22638,9 @@ function whCancelCard(o, mode){
 function whCancelAccept(btn){
   var id=btn.getAttribute('data-id'); var o=orders.find(function(x){return x.id===id;}); if(!o) return;
   var by=(typeof currentStaffName!=='undefined'&&currentStaffName)?currentStaffName:'Warehouse';
-  o.whCancelStage='unpack'; o.whCancelAcceptBy=by; o.whCancelAcceptAt=Date.now();
+  if(whSplit(o)) whRecWrite(o, WH_CUR, Object.assign({}, whRec(o, WH_CUR)||{}, {cx:'unpack', by:by}));   // nur dieses Lager
+  else o.whCancelStage='unpack';
+  o.whCancelAcceptBy=by; o.whCancelAcceptAt=Date.now();
   try{ auditAdd({type:'cancel',orderId:id,by:by,detail:'🏭 คลังรับเรื่องยกเลิก — กำลังแกะของ / warehouse took the cancellation, unpacking'}); }catch(e){}
   try{addLog('Cancelled order '+id+' taken by '+by,'~');}catch(e){}
   try{whRender();}catch(e){} try{whRenderPacking();}catch(e){} syncOrders();
@@ -22574,6 +22650,7 @@ function whCancelDone(btn){
   var id=btn.getAttribute('data-id'); var o=orders.find(function(x){return x.id===id;}); if(!o) return;
   var _needPh=whCancelNeedsPhoto(o), _pc=orderPhotoCount(id,'unpack');
   if(_needPh && _pc<1){ alert(wtx('cancel_photo_first')); return; }
+  if(whSplit(o)){ whCancelDonePart(o, WH_CUR, _needPh, _pc); return; }   // jedes Lager bestätigt selbst
   o.whCancelAck=true; o.whCancelStage='done';
   o.whCancelAckBy=(typeof currentStaffName!=='undefined'&&currentStaffName)?currentStaffName:'Warehouse'; o.whCancelAckAt=Date.now();
   try{ auditAdd({type:'cancel',orderId:id,by:o.whCancelAckBy,
@@ -26939,7 +27016,7 @@ var KP_TRANSLATE_URL = 'https://script.google.com/macros/s/AKfycbwW91FhwTI61HMSp
 //  Empty URL = the button does not exist. Setup: apps-script/FLOWACCOUNT-SETUP.md
 //  (sandbox first — FA_MODE decides, the app cannot tell the difference).
 // ════════════════════════════════════════════════════════════════════════════
-var KP_FLOWACCOUNT_URL = 'https://script.google.com/macros/s/AKfycby3eHRQxCptZULaBQp9zdub4qV0hMtoZVGpi_eR6Z8X4JVGGjbwj_Qkw_KZLatAHrQoYw/exec';
+var KP_FLOWACCOUNT_URL = KP_TEST ? '' : 'https://script.google.com/macros/s/AKfycby3eHRQxCptZULaBQp9zdub4qV0hMtoZVGpi_eR6Z8X4JVGGjbwj_Qkw_KZLatAHrQoYw/exec';
 
 // The button gates itself on a health probe: URL and deployment can sit ready
 // here while the FlowAccount credentials are still with the account manager.
@@ -28726,11 +28803,12 @@ function poConvert(id){
      nichts ab — die Ware war verkauft, der Bestand blieb stehen. Ausserdem
      ging Grade B und Grade C (Zuschnitt) auf Grade A. */
   var _poMiss=[];
+  try{ if(whOn()) whAssign(o); }catch(e){ console.error('whAssign', e); }
   li.forEach(function(x){
     if(['panel','lcorner','tedge','uedge','ttrim','utrim'].indexOf(x.type)<0) return;
     var _q=parseInt(x.qty)||0; if(!x.code || !_q) return;
     // a line without stock row is flagged like in New Order — it used to vanish silently
-    if(!stockBucketDeduct(x.code, _q, x.grade, x.cutLen)) _poMiss.push(x.code);
+    if(!stockBucketDeduct(x.code, _q, x.grade, x.cutLen, x.wh)) _poMiss.push(x.code);
     addLog(x.code+' -'+_q+' pcs'+(x.grade==='B'?' (B)':'')+' (order '+no+')','-');
   });
   if(_poMiss.length) o._stockMiss=_poMiss;
@@ -28755,7 +28833,7 @@ function poConvert(id){
 // is created + Code.gs deployed, paste its /exec URL here to reconnect.
 // Old (test month) sheet, kept for reference only — do NOT reconnect to it:
 //   https://script.google.com/macros/s/AKfycbzHXHst0_FVowtPmCn3VDWKnQUGjiTfzN0TZJT9BCcTigpv1iCIn62DAWpkAX0w2-i5/exec
-var SHEETS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbzpz7kWZ-2DfKe8Du9rSkEZm12GThH4PPxftz1nSn-VcT7pZIKPrQzj9_uJzr_WZ53ddA/exec';
+var SHEETS_WEBAPP_URL = KP_TEST ? '' : 'https://script.google.com/macros/s/AKfycbzpz7kWZ-2DfKe8Du9rSkEZm12GThH4PPxftz1nSn-VcT7pZIKPrQzj9_uJzr_WZ53ddA/exec';
 // Must match TOKEN in apps-script/Code.gs:
 var SHEETS_TOKEN = 'kp-7h3x9q2';
 var SHEETS_CUTOFF = '2026-06-01'; // backfill: orders on/after this date
@@ -29424,7 +29502,7 @@ function precutRollup(){
   });
   (stockItems||[]).forEach(function(s){ s.precut = by[precutNorm(s.code)] || 0; });
 }
-function stockBucketDeduct(code, qty, grade, cutLen){
+function stockBucketDeduct(code, qty, grade, cutLen, wh){
   // Grade C comes off the matching pre-cut entry (code + length). No match means
   // the office sold a length the warehouse never cut — nothing is deducted rather
   // than silently taking it off a different length or off full-length stock.
@@ -29438,9 +29516,10 @@ function stockBucketDeduct(code, qty, grade, cutLen){
   var f=(grade==='B')?'damaged':'qty';
   st[f]=Math.max(0,(parseInt(st[f])||0)-qty);
   stockTxn(st, f, -qty);
+  if(f==='qty' && wh && whOn()) whShareAdd(st, wh, -qty);   // Lageranteil mit abziehen
   return true;
 }
-function stockBucketAdd(code, qty, grade, cutLen){
+function stockBucketAdd(code, qty, grade, cutLen, wh){
   if(grade==='C'){
     var p=precutFind(code, cutLen);
     // A cancelled/returned Grade-C line puts the pieces back. If the entry was
@@ -29454,18 +29533,641 @@ function stockBucketAdd(code, qty, grade, cutLen){
   var f=(grade==='B')?'damaged':'qty';
   st[f]=(parseInt(st[f])||0)+qty;
   stockTxn(st, f, qty);
+  if(f==='qty' && wh && whOn()) whShareAdd(st, wh, qty);
 }
+// ═══ LAGER: Bestand und Packen je Lager (ab 12/2026) ═══════════════════════
+// Aus, bis André nach der Zählung einschaltet (whConfig.enabled). Die Testseite
+// (index-test.html) hat es immer an. Modell:
+//  · stockItems[].qty bleibt der GESAMTbestand Grade A — alle bisherigen Wege
+//    (POS, Bestellungen, Container) buchen wie immer darauf.
+//  · stockItems[].wq = {L1:n, L3:n}: Anteil je Nebenlager. Das Hauptlager
+//    (whConfig.main, Lager 2 mit dem Laden) ist der Rest. Grade B/C liegen im
+//    Hauptlager. Anteile werden NUR per stockTxn(st,'wq/<Lager>',delta) geschrieben.
+//  · lineItems[].wh = Lager, das die Zeile packt; li.whFetch = Reservelager, aus
+//    dem die Ware erst geholt werden muss.
+//  · whParts/<Order>/<Lager> = {st:'new'|'packing'|'ready'|'takeout'|'gone', gen, by, at,
+//    ctn, bundle, packers, ph0, cx} — eigener Knoten, gilt nur bei gen = o.whGen.
+//    o.status bleibt maßgeblich: ready erst, wenn alle Teile fertig sind.
+var WH_DEFAULT = {enabled:false, main:'L2', list:[
+  {id:'L1', name:'คลัง 1', color:'#2563eb', packs:true},
+  {id:'L2', name:'คลัง 2', color:'#ea580c', packs:true},
+  {id:'L3', name:'คลัง 3', color:'#64748b', packs:false}
+]};
+var WH_PROD = {panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1};
+window.whConfig = window.whConfig || null;
+function whCfg(){ var c=window.whConfig; return (c && c.list && (Array.isArray(c.list)?c.list:Object.values(c.list)).length) ? c : WH_DEFAULT; }
+function whOn(){ return (typeof KP_TEST!=='undefined' && KP_TEST) || !!(window.whConfig && window.whConfig.enabled); }
+function whList(){ var l=whCfg().list; return (Array.isArray(l)?l:Object.values(l)).filter(function(w){ return w && w.id; }); }
+function whMain(){ var c=whCfg(), l=whList(); return (c.main && l.some(function(w){return w.id===c.main;})) ? c.main : ((l[0]||{}).id||'L2'); }
+function whById(id){ return whList().find(function(w){ return w.id===id; }) || {id:id, name:String(id||'?'), color:'#64748b', packs:false}; }
+function whNo(id){ return String(id||'').replace(/^L/i,''); }
+function whName(id){ return whById(id).name || ('คลัง '+whNo(id)); }
+// Lager, die packen — Hauptlager zuerst, dann in Listenreihenfolge.
+function whPackIds(){ var m=whMain(); var ids=whList().filter(function(w){ return w.packs!==false; }).map(function(w){ return w.id; });
+  return ids.indexOf(m)>=0 ? [m].concat(ids.filter(function(x){ return x!==m; })) : ids; }
+// Welches Lager hat dieses Gerät? index.html?wh=2 / ?wh=L2 — ohne Angabe Lager 1 (der bisherige Link).
+window.WH_CUR = (function(){ try{ var v=new URLSearchParams(location.search).get('wh'); if(v){ v=String(v).toUpperCase(); return v.charAt(0)==='L'?v:'L'+v; } }catch(e){} return 'L1'; })();
+function whShare(st, W){ var q=st&&st.wq&&st.wq[W]; return Math.max(0, parseInt(q)||0); }
+// Grade-A-Menge eines Lagers. Hauptlager = Gesamt minus alle Nebenlager.
+function whQty(st, W){
+  if(!st) return 0;
+  var tot=Math.max(0, parseInt(st.qty)||0);
+  if(W!==whMain()) return Math.min(tot, whShare(st, W));
+  var other=0; whList().forEach(function(w){ if(w.id!==W) other+=whShare(st, w.id); });
+  return Math.max(0, tot-other);
+}
+// Anteil eines Nebenlagers ändern (Hauptlager = Rest, braucht nichts).
+function whShareAdd(st, W, delta){
+  delta=parseInt(delta)||0;
+  if(!st || !W || !delta || W===whMain()) return;
+  st.wq = st.wq || {};
+  st.wq[W] = Math.max(0, (parseInt(st.wq[W])||0) + delta);
+  stockTxn(st, 'wq/'+W, delta);
+}
+// Wo liegt ein Code? → [{id, q}] nur Lager mit Bestand (für die kleine "1·2·3"-Anzeige).
+function whWhere(code){
+  var st=_stockFind(code); if(!st) return [];
+  return whList().map(function(w){ return {id:w.id, q:whQty(st, w.id)}; }).filter(function(x){ return x.q>0; });
+}
+function whWhereHTML(code){
+  var w=whWhere(code); if(!w.length) return '';
+  return '<span class="whwhere" title="'+_esc(w.map(function(x){ return whName(x.id)+': '+x.q; }).join(' · '))+'">'
+    + w.map(function(x){ return '<b style="color:'+whById(x.id).color+'">'+whNo(x.id)+'</b>'; }).join('·')+'</span>';
+}
+function whLines(o){ return (o && o.lineItems || []).filter(function(li){ return li && WH_PROD[li.type] && li.code && (parseInt(li.qty)||0)>0; }); }
+function whOfLine(o, li){ return (li && li.wh) || (o && o.wh) || whMain(); }
+// Lager, die an dieser Bestellung packen (mind. eines).
+function whOfOrder(o){
+  var s=[]; whLines(o).forEach(function(li){ var w=whOfLine(o, li); if(s.indexOf(w)<0) s.push(w); });
+  if(!s.length) s.push((o && o.wh) || whMain());
+  return s;
+}
+function whCovers(W, li){
+  var q=parseInt(li.qty)||0;
+  if(li.grade==='B' || li.grade==='C') return W===whMain();   // B/C liegen im Hauptlager
+  return whQty(_stockFind(li.code), W) >= q;
+}
+// Lager für Zeilen ohne Lager festlegen (André 21.12.2026):
+//  1. Hauptlager hat alles → alles dort.  2. Ein anderes Packlager hat alles → alles dort.
+//  3. Sonst je Zeile: Hauptlager, wenn es die volle Menge hat, sonst das nächste Lager
+//     mit voller Menge. Eine Zeile wird nie geteilt.  4. Hat kein Packlager genug, aber
+//     ein Reservelager: Zeile ins Hauptlager + Hinweis "aus Lager 3 holen".
+// Beim Bearbeiten behalten bestehende Zeilen ihr Lager; neue gehen bevorzugt dorthin,
+// wo die Bestellung schon gepackt wird.
+function whAssign(o){
+  if(!o || !whOn()) return;
+  var lines=whLines(o), packs=whPackIds(), main=whMain();
+  if(!lines.length){ whPartsSync(o); return; }
+  var todo=lines.filter(function(li){ return !li.wh || packs.indexOf(li.wh)<0; });
+  if(todo.length){
+    // Was diese Bestellung je Lager schon belegt: zwei Zeilen mit gleichem Code dürfen
+    // zusammen nicht mehr nehmen, als das Lager hat.
+    var taken={};
+    var isA=function(li){ return li.grade!=='B' && li.grade!=='C'; };
+    var take=function(W, li){ if(isA(li)){ var k=W+'|'+li.code; taken[k]=(taken[k]||0)+(parseInt(li.qty)||0); } };
+    var free=function(W, li){ return whQty(_stockFind(li.code), W) - (taken[W+'|'+li.code]||0); };
+    var fits=function(W, li){ return isA(li) ? free(W, li) >= (parseInt(li.qty)||0) : W===main; };
+    var used=[];
+    lines.forEach(function(li){ if(todo.indexOf(li)<0){ take(li.wh, li); if(used.indexOf(li.wh)<0) used.push(li.wh); } });
+    var cands=used.concat(packs.filter(function(x){ return used.indexOf(x)<0; }));
+    var whole=cands.find(function(W){ var need={};
+      return todo.every(function(li){ if(!isA(li)) return W===main; need[li.code]=(need[li.code]||0)+(parseInt(li.qty)||0); return free(W, li) >= need[li.code]; }); });
+    todo.forEach(function(li){
+      delete li.whFetch; delete li.whFetchQty;
+      var W=whole || cands.find(function(x){ return fits(x, li); });
+      if(!W){
+        W=used[0] || main;
+        // Reservelager mit genug Ware: die fehlende Menge wird gleich ins Packlager
+        // umgebucht (Gesamtbestand bleibt), die Packer sehen "aus Lager 3 holen ×N".
+        var st=_stockFind(li.code), need=(parseInt(li.qty)||0) - Math.max(0, free(W, li));
+        var res=!isA(li) ? null : whList().filter(function(w){ return w.packs===false; }).find(function(w){ return whQty(st, w.id) >= need; });
+        if(res && st && need>0){
+          li.whFetch=res.id; li.whFetchQty=need;
+          whShareAdd(st, res.id, -need); whShareAdd(st, W, need);
+          try{ stAudit('move', st.code, whName(res.id)+' → '+whName(W)+' · '+need+' (order '+(o.id||'')+')', {qty:need, from:res.id, to:W, orderId:o.id||''}); }catch(e){}
+        }
+      }
+      li.wh=W; take(W, li);
+    });
+  }
+  whPartsSync(o);
+}
+// Beim Bearbeiten: neue Zeilen erben das Lager der alten Zeile mit gleichem Code/Grade,
+// solange dieses Lager die (neue) Menge hat — der alte Bestand ist da schon zurückgebucht.
+function whCarry(oldItems, newItems, o){
+  if(!whOn() || !oldItems || !newItems) return;
+  var left=oldItems.filter(function(x){ return x && x.wh && x.whFetch && (parseInt(x.whFetchQty)||0)>0; }).map(function(x){ return {li:x, q:parseInt(x.whFetchQty)||0}; });
+  newItems.forEach(function(li){
+    if(!li || !WH_PROD[li.type] || li.wh) return;
+    var old=oldItems.find(function(x){ return x && x.wh && x.code===li.code && (x.grade||'A')===(li.grade||'A'); });
+    if(old && whCovers(old.wh, li)){
+      li.wh=old.wh;
+      var f=left.find(function(x){ return x.li===old; });
+      if(f && f.q>0){ var k=Math.min(f.q, parseInt(li.qty)||0); li.whFetch=old.whFetch; li.whFetchQty=k; f.q-=k; }
+    }
+  });
+  // Geholte Menge, die keine Zeile mehr braucht, geht zurück ins Reservelager — nur wenn
+  // der alte Bestand schon zurückgebucht ist und noch niemand gepackt hat.
+  if(o && !o._stockDeducted && !whTouched(o)) left.forEach(function(x){ if(x.q>0) whUnfetch(o, {code:x.li.code, wh:x.li.wh, whFetch:x.li.whFetch, whFetchQty:x.q}); });
+}
+// ── Lagerteile: Status je Lager ──
+// Jedes Lager schreibt seinen Teil in einen EIGENEN Knoten whParts/<Order>/<Lager> —
+// nie über syncOrders. So überschreiben sich zwei Lager nicht, auch nicht mit schlechtem
+// Netz. Ein Eintrag gilt nur, solange gen = o.whGen; o.whGen steigt, wenn die Bestellung
+// neu anfängt (→ new, → cancelled, ready → packing), siehe addStatusLog. o.status bleibt
+// maßgeblich; "ready" setzt genau ein Gerät, per Transaktion (whDonePart/whTryFinish).
+window.whPartsMap = window.whPartsMap || {};
+window._whDraft = window._whDraft || {};
+function whPartsSync(o){
+  if(!o) return;
+  var ws=whOfOrder(o);
+  o.wh = ws.indexOf(whMain())>=0 ? whMain() : ws[0];   // packt Clips / Extras
+  delete o.whp;
+}
+function whRec(o, W){
+  var m=o && window.whPartsMap[_ordKey(o)], r=m && m[W];
+  return (r && (parseInt(r.gen)||0)===(parseInt(o.whGen)||0)) ? r : null;
+}
+function whRecWrite(o, W, obj){
+  var k=_ordKey(o); if(!k || !W) return;
+  var r=Object.assign({}, obj||{}, {gen:parseInt(o.whGen)||0, at:Date.now()});
+  Object.keys(r).forEach(function(x){ if(r[x]===undefined) delete r[x]; });
+  window.whPartsMap[k]=window.whPartsMap[k]||{}; window.whPartsMap[k][W]=r;
+  try{ window.fbDB.ref('whParts/'+k+'/'+W).set(JSON.parse(JSON.stringify(r))); }catch(e){ console.error('whParts', e); }
+}
+// Bestellung von vor dem Einschalten (oder aus POS/Sales-Portal): noch ohne Lager.
+// Jedes Packlager sieht sie; wer annimmt, übernimmt sie für sein Lager (whClaim).
+function whLegacy(o){ return whOn() && !!o && !o.wh && whLines(o).length>0 && whLines(o).every(function(li){ return !li.wh; }); }
+function whClaim(o, W){
+  if(!whLegacy(o) || !W) return;
+  whLines(o).forEach(function(li){
+    li.wh=W;
+    var st=_stockFind(li.code);
+    if(o._stockDeducted && st && W!==whMain() && li.grade!=='B' && li.grade!=='C') whShareAdd(st, W, -(parseInt(li.qty)||0));
+  });
+  whPartsSync(o);
+}
+// Wurde an der Bestellung schon gepackt? (dann ist geholte Ware vermutlich schon unterwegs)
+function whTouched(o){ return (o && o.statusLog||[]).some(function(e){ return e && ['packing','ready','loaded'].indexOf(e.status)>=0; }); }
+// "Aus Lager 3 holen" zurücknehmen: die umgebuchte Menge geht zurück ins Reservelager.
+function whUnfetch(o, li){
+  if(!li || !li.whFetch) return;
+  var q=parseInt(li.whFetchQty)||0, st=_stockFind(li.code);
+  if(q>0 && st){ whShareAdd(st, whOfLine(o, li), -q); whShareAdd(st, li.whFetch, q); }
+  delete li.whFetch; delete li.whFetchQty;
+}
+// Status eines Lagerteils: new | packing | ready | takeout | cancelled
+function whPartSt(o, W){
+  var g=o && o.status;
+  if(g==='cancelled') return 'cancelled';
+  var r=whRec(o, W);
+  if(r && r.st==='takeout') return 'takeout';
+  if(['ready','loaded','shipped','delivered'].indexOf(g)>=0) return 'ready';
+  if(g==='new') return 'new';
+  if(!whSplit(o)) return 'packing';
+  if(r && r.st && r.st!=='gone') return r.st;
+  return (o.instoreAutoDeliver && W===whMain()) ? 'packing' : 'new';
+}
+function whHasPart(o, W){
+  if(!o) return false;
+  if(whOfOrder(o).indexOf(W)>=0) return true;
+  var r=whRec(o, W); if(r && r.st==='takeout') return true;
+  if(whLegacy(o) && !o.instoreAutoDeliver) return whPackIds().indexOf(W)>=0;
+  var cr=o.changeReq;
+  if(cr && cr.status==='pending' && cr.oldItems) return whOfOrder({lineItems:cr.oldItems, wh:o.wh}).indexOf(W)>=0;
+  return false;
+}
+function whAllReady(o){ return whOfOrder(o).every(function(W){ return whPartSt(o, W)==='ready'; }); }
+// Zeilen eines Lagers als Text — erkennt, ob sich bei einer Änderung "sein" Teil geändert hat.
+function whSig(o, W){ return whLines(o).filter(function(li){ return whOfLine(o, li)===W; }).map(function(li){ return li.code+'×'+li.qty+(li.grade||'A')+(li.cutLen||''); }).sort().join(','); }
+// Alle Teile fertig → Bestellung "ready" (ein Gerät, siehe whDonePart).
+function whTryFinish(o){
+  if(!o || o.status!=='packing' || !whSplit(o)) return false;
+  var recs=whOfOrder(o).map(function(W){ return whRec(o, W); });
+  if(!recs.every(function(r){ return r && r.st==='ready'; })) return false;
+  var ctn=0, bundle=0, pk=[], last=recs[0];
+  recs.forEach(function(r){ ctn+=parseInt(r.ctn)||0; bundle+=parseInt(r.bundle)||0; (r.packers||[]).forEach(function(n){ if(pk.indexOf(n)<0) pk.push(n); }); if((r.at||0)>(last.at||0)) last=r; });
+  o.packers=pk; o.packedBy=last.by||'Warehouse'; o.packedAt=Date.now();
+  if(ctn>0) o.ctn=ctn; o.bundle=bundle;
+  delete o._repackPhotoBase;
+  whDoneTail(o, o.id, ctn, bundle);
+  whPartsClear(o);
+  return true;
+}
+// Nach dem Abschluss: Teil-Einträge weg (nur "auspacken" bleibt stehen).
+function whPartsClear(o){
+  var k=_ordKey(o), u={_fin:null}, m=window.whPartsMap[k]||{};
+  whOfOrder(o).forEach(function(W){ if(!(m[W] && m[W].st==='takeout')) u[W]=null; });
+  try{ window.fbDB.ref('whParts/'+k).update(u); }catch(e){}
+}
+function whDonePart(ord){
+  var id=ord.id, W=whPartCur(ord), r=whRec(ord, W)||{};
+  var by=(typeof currentStaffName!=='undefined' && currentStaffName) ? currentStaffName : 'Warehouse';
+  if(orderPhotoCount(id,'warehouse') < (parseInt(r.ph0)||0)+1){
+    alert('กรุณาถ่ายรูปของที่แพ็คเสร็จ ('+whName(W)+')\nPlease take a photo of the packed goods ('+whName(W)+').'); return;
+  }
+  var ci=document.getElementById('ctn-'+id), bi=document.getElementById('bundle-'+id);
+  var rec={st:'ready', by:by, ph0:parseInt(r.ph0)||0, ctn:ci?(parseInt(ci.value)||0):0, bundle:bi?(parseInt(bi.value)||0):0,
+           packers:(whPackerSel[id]||[]).slice(), gen:parseInt(ord.whGen)||0, at:Date.now()};
+  delete whPackerSel[id];
+  try{ delete window._whDraft[id+'|ctn']; delete window._whDraft[id+'|bundle']; }catch(e){}
+  var k=_ordKey(ord);
+  window.whPartsMap[k]=window.whPartsMap[k]||{}; window.whPartsMap[k][W]=rec;
+  addLog('Order '+id+' '+whName(W)+' packed','+');
+  whRender(); whRenderPacking(); ofRenderOrders();
+  // Ob damit die ganze Bestellung fertig ist, entscheidet eine Transaktion auf dem
+  // Server: so erklärt genau ein Gerät (das letzte) die Bestellung für "ready".
+  var mine=false;   // setzt der zuletzt (= wirklich) geschriebene Lauf _fin, schließt dieses Gerät ab
+  window.fbDB.ref('whParts/'+k).transaction(function(cur){
+    cur=cur||{}; cur[W]=rec; mine=false;
+    // Sind damit alle Teile fertig, gehört der Abschluss diesem Gerät (_fin).
+    var o0=orders.find(function(x){ return x.id===id; }) || ord, g=parseInt(o0.whGen)||0;
+    var all=whOfOrder(o0).every(function(X){ var r=cur[X]; return r && r.st==='ready' && (parseInt(r.gen)||0)===g; });
+    if(all && cur._fin!==g){ cur._fin=g; mine=true; }
+    return cur;
+  }, function(err, ok, snap){
+    if(err || !ok){ console.error('whParts txn', err); alert('❌ บันทึกไม่ได้ ลองใหม่ / not saved — try again'); return; }
+    window.whPartsMap[k]=snap.val()||{};
+    if(mine) whTryFinish(orders.find(function(x){ return x.id===id; }) || ord);
+  });
+}
+// Teil, der nach einer Änderung nichts mehr liefert: Ware wieder auspacken.
+function whTakeoutCard(o){
+  var r=whRec(o, WH_CUR)||{};
+  return '<div class="card" style="margin-bottom:12px;background:#fff7ed;border:2px solid #ea580c">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:20px;font-weight:800;color:#9a3412">'+_esc(o.id)+'</span>'
+    +'<span class="badge" style="background:#ea580c;color:#fff">✋ '+_esc(whName(WH_CUR))+'</span></div>'
+    +'<div style="font-size:13px;font-weight:800;color:#9a3412;margin-bottom:6px">ออเดอร์เปลี่ยน — ไม่มีของจาก '+_esc(whName(WH_CUR))+' แล้ว แกะออก คืนสต็อก<br>Order changed — nothing from '+_esc(whName(WH_CUR))+' any more: unpack, back to the shelf</div>'
+    +(r.old?'<div style="font-size:13px;color:#9a3412;margin-bottom:8px">'+_esc(r.old)+'</div>':'')
+    +'<button type="button" class="btn" style="width:100%;min-height:48px;background:#ea580c;color:#fff;border:none;font-weight:800" onclick="whTakeoutDone(this)" data-id="'+_esc(o.id)+'">✓ แกะออกแล้ว / unpacked</button></div>';
+}
+function whTakeoutDone(btn){
+  var id=btn.getAttribute('data-id'), o=orders.find(function(x){ return x.id===id; }); if(!o) return;
+  var by=(typeof currentStaffName!=='undefined' && currentStaffName) ? currentStaffName : 'Warehouse';
+  whRecWrite(o, WH_CUR, {st:'gone', by:by});
+  try{ auditAdd({type:'wh-part', orderId:id, by:by, detail:whName(WH_CUR)+' แกะออกแล้ว / taken out after change'}); }catch(e){}
+  whRender(); whRenderPacking(); ofRenderOrders();
+}
+// Storno je Lager: jedes beteiligte Lager bestätigt selbst (cx = 'unpack' | 'done').
+function whCxSt(o, W){
+  if(!whSplit(o)) return o.whCancelStage==='unpack' ? 'unpack' : 'new';
+  var r=whRec(o, W); return (r && r.cx) || 'new';
+}
+function whDraftVal(o, f){
+  var d=window._whDraft||{}, k=o.id+'|'+f;
+  if(d[k]!=null && d[k]!=='') return d[k];
+  return (whRec(o, whPartCur(o))||{})[f]||'';
+}
+function whCancelDonePart(o, W, needPh, pc){
+  var by=(typeof currentStaffName!=='undefined'&&currentStaffName)?currentStaffName:'Warehouse';
+  var k=_ordKey(o), rec=Object.assign({}, whRec(o,W)||{}, {cx:'done', by:by, gen:parseInt(o.whGen)||0, at:Date.now()});
+  window.whPartsMap[k]=window.whPartsMap[k]||{}; window.whPartsMap[k][W]=rec;
+  try{ auditAdd({type:'cancel',orderId:o.id,by:by,detail:whName(W)+': '+(needPh?'📦 แกะของแล้ว / unpacked · 📷 '+pc:'✔️ รับทราบการยกเลิก / acknowledged')}); }catch(e){}
+  try{ whRender(); }catch(e){} try{ whRenderPacking(); }catch(e){}
+  window.fbDB.ref('whParts/'+k).transaction(function(cur){ cur=cur||{}; cur[W]=rec; return cur; }, function(err, ok, snap){
+    if(err || !ok) return;
+    window.whPartsMap[k]=snap.val()||{};
+    var o2=orders.find(function(x){ return x.id===o.id; })||o;
+    if(whOfOrder(o2).every(function(X){ var r=whRec(o2,X); return r && r.cx==='done'; })){
+      o2.whCancelAck=true; o2.whCancelStage='done'; o2.whCancelAckBy=by; o2.whCancelAckAt=Date.now();
+      whPartsClear(o2);
+      syncOrders(); try{ whRender(); }catch(e){} try{ whRenderPacking(); }catch(e){}
+    }
+  });
+}
+// Stornos, die dieses Lager noch auspacken muss (Packing-Liste).
+function whCancelUnpackList(){
+  if(!whOn()) return orders.filter(function(o){ return o.status==='cancelled' && o.whCancelStage==='unpack' && !o.whCancelAck; });
+  return orders.filter(function(o){ return o.status==='cancelled' && o.whCancelStage && o.whCancelStage!=='done' && !o.whCancelAck && whHasPart(o, WH_CUR) && whCxSt(o, WH_CUR)==='unpack'; });
+}
+var _whHealed={};
+function whPartsChanged(){
+  try{ var sw=document.getElementById('s-warehouse'); if(sw && sw.classList.contains('active')){ whRender(); whRenderPacking(); } }catch(e){}
+  try{ ofRenderOrders(); }catch(e){}
+  whHeal();
+}
+// Selbstheilung: alle Teile fertig, aber kein Gerät hat "ready" gesetzt (App zu früh
+// zu, Netz weg). Nach einer Minute holt es ein Gerät des zuletzt fertigen Lagers nach,
+// nach fünf Minuten irgendein Gerät — eine Transaktion auf _fin sorgt für genau eins.
+function whHeal(){
+  try{ orders.forEach(function(o){
+    if(o.status!=='packing' || _whHealed[o.id] || !whSplit(o)) return;
+    var ws=whOfOrder(o), recs=ws.map(function(W){ return whRec(o, W); });
+    if(!recs.every(function(r){ return r && r.st==='ready'; })) return;
+    var li=0; recs.forEach(function(r,i){ if((r.at||0)>(recs[li].at||0)) li=i; });
+    var age=Date.now()-(recs[li].at||0);
+    if(age<60000 || (ws[li]!==WH_CUR && age<300000)) return;
+    _whHealed[o.id]=1;
+    var k=_ordKey(o), g=parseInt(o.whGen)||0;
+    window.fbDB.ref('whParts/'+k+'/_fin').transaction(function(cur){ return (cur===g) ? undefined : g; }, function(err, ok){
+      if(!err && ok){ var o2=orders.find(function(x){ return x.id===o.id; })||o; whTryFinish(o2); }
+    });
+  }); }catch(e){}
+}
+setInterval(function(){ try{ if(whOn()) whHeal(); }catch(e){} }, 60000);
+// Zeile in ein anderes Lager schieben (Büro). Gesamtbestand bleibt, nur die Anteile wandern.
+function whMoveLine(o, idx, W){
+  var li=o && o.lineItems && o.lineItems[idx]; if(!li || !WH_PROD[li.type]) return false;
+  var from=whOfLine(o, li); if(from===W) return false;
+  var q=parseInt(li.qty)||0, st=_stockFind(li.code);
+  if(o._stockDeducted && st && li.grade!=='B' && li.grade!=='C'){
+    whShareAdd(st, from, q);
+    if(li.whFetch && !whTouched(o)) whUnfetch(o, li);   // geholte Menge zurück ins Reservelager
+    whShareAdd(st, W, -q);
+  }
+  delete li.whFetch; delete li.whFetchQty;
+  li.wh=W;
+  whPartsSync(o);
+  return true;
+}
+// Ware zwischen Lagern umlagern (z. B. Lager 3 → Lager 1). Gesamtbestand bleibt gleich.
+function whTransfer(code, from, to, qty){
+  var st=_stockFind(code); qty=parseInt(qty)||0;
+  if(!st || !qty || from===to) return 'bad';
+  if(whQty(st, from) < qty) return 'short';
+  whShareAdd(st, from, -qty); whShareAdd(st, to, qty);
+  try{ stAudit('move', st.code, whName(from)+' → '+whName(to)+' · '+qty, {qty:qty, from:from, to:to}); }catch(e){}
+  return 'ok';
+}
+// ── Lager: Anzeige im Warehouse-Screen ──
+function whPartRaw(o, W){ return whPartSt(o, W); }
+// Teile merken (vor einem Statuswechsel, der gen erhöht) und danach wieder schreiben.
+function whSnap(o){ var s={}; whOfOrder(o).forEach(function(W){ s[W]=Object.assign({}, whRec(o, W)||{}, {st:whPartSt(o, W)}); }); return s; }
+function whRestore(o, snap, W, st, extra){
+  Object.keys(snap).forEach(function(X){ var r=Object.assign({}, snap[X]); if(X===W){ r.st=st; Object.assign(r, extra||{}); } whRecWrite(o, X, r); });
+}
+// Welchen Teil bearbeitet dieses Gerät? Das eigene Lager, sonst der erste offene Teil.
+function whPartCur(o){
+  var ws=whOfOrder(o);
+  if(ws.indexOf(WH_CUR)>=0) return WH_CUR;
+  return ws.find(function(W){ return whPartRaw(o, W)!=='ready'; }) || ws[0];
+}
+function whSplit(o){ return whOn() && whOfOrder(o).length>1; }
+// Ganze Bestellung zeigen: eigene Zeilen kräftig, fremde grau mit Lagername.
+function whItemStr(o, keep){
+  var arr=(o.lineItems||[]).filter(keep);
+  if(!arr.length) return '—';
+  return arr.map(function(i){
+    var base=i.code+'×'+i.qty+gradeMarkHTML(i);
+    if(!whOn()) return base;
+    var W=whLegacy(o) ? WH_CUR : whOfLine(o, i), s;
+    if(W===WH_CUR) s='<b>'+base+'</b>';
+    else s='<span class="whother">'+base+' <small style="color:'+whById(W).color+'">'+_esc(whName(W))+'</small></span>';
+    if(i.whFetch && W===WH_CUR) s+=' <span class="whfetch">📦 ไปเอาที่ '+_esc(whName(i.whFetch))+(i.whFetchQty?' ×'+i.whFetchQty:'')+' / fetch</span>';
+    return s+whWhereHTML(i.code);
+  }).join(', ');
+}
+// Kleiner Kasten bei geteilten Bestellungen: wer packt was, wie weit.
+function whPartHint(o){
+  if(!whSplit(o)) return '';
+  var lbl={new:'⏳ รอรับ / to pack', packing:'📦 กำลังแพ็ค / packing', ready:'✅ แพ็คแล้ว / packed', takeout:'✋ แกะออก / take out', cancelled:'✕'};
+  return '<div class="whsplit">🏭 แบ่งแพ็ค / split: '+whOfOrder(o).map(function(W){
+    return '<span style="border-color:'+whById(W).color+'"><b style="color:'+whById(W).color+'">'+_esc(whName(W))+'</b> '+(lbl[whPartSt(o, W)]||'')+'</span>';
+  }).join(' ')+'</div>';
+}
+// Clips/Extras packt das Lager o.wh — in anderen Lagern grau.
+function whClipRowsFor(o){
+  var h=whClipRows(o);
+  if(!whOn() || !h || !o.wh || o.wh===WH_CUR) return h;
+  return '<div class="whother" title="'+_esc(whName(o.wh))+'">'+h+'<div style="font-size:10px">↑ '+_esc(whName(o.wh))+'</div></div>';
+}
+function whPackingOrders(){
+  if(!whOn()) return orders.filter(function(o){ return o.status==='packing'; });
+  return orders.filter(function(o){ if(!whHasPart(o, WH_CUR)) return false; var s=whPartSt(o, WH_CUR); return s==='takeout' || (o.status==='packing' && s==='packing'); });
+}
+function whCurBar(){
+  var el=document.getElementById('wh-curbar'); if(!el) return;
+  if(!whOn()){ el.style.display='none'; return; }
+  var w=whById(WH_CUR);
+  el.style.display='block'; el.style.background=w.color;
+  el.innerHTML='📍 '+_esc(w.name)+' · <span style="font-weight:600">'+'ลิงก์นี้ = '+_esc(w.name)+' / this link = '+_esc(w.name)+'</span>';
+}
+// ── Lager: Büro (Stock-Tab, Order-Karte, Einstellung) ──
+function whModal(html, wide){
+  var ov=document.getElementById('wh-modal');
+  if(!ov){ ov=document.createElement('div'); ov.className='modal-overlay'; ov.id='wh-modal';
+    ov.innerHTML='<div class="modal" id="wh-modal-body" style="max-height:90vh;overflow-y:auto"></div>';
+    ov.addEventListener('click', function(e){ if(e.target===ov) whModalClose(); });
+    document.body.appendChild(ov); }
+  var b=document.getElementById('wh-modal-body'); b.style.maxWidth=wide?'560px':'430px'; b.innerHTML=html;
+  ov.classList.add('open');
+}
+function whModalClose(){ var ov=document.getElementById('wh-modal'); if(ov) ov.classList.remove('open'); try{ kpFlushRenders(); }catch(e){} }
+// Zeile im Stock-Tab: Menge je Lager + Knopf zum Zählen/Umlagern.
+// Zähl-Modus: Bestand je Lager im Stock-Tab eintragen, bevor das Packen nach Lagern startet.
+function whStockUI(){ return whOn() || !!(window.whConfig && window.whConfig.counting); }
+function whStockLine(s){
+  if(!whStockUI() || !s || s._incomingOnly) return '';
+  return '<div style="font-size:11px;margin-top:2px;display:flex;flex-wrap:wrap;gap:4px;align-items:center">'
+    + whList().map(function(w){ var q=whQty(s, w.id);
+        return '<span style="border:1.5px solid '+w.color+';border-radius:7px;padding:0 5px;font-weight:700;color:'+(q>0?w.color:'#9ca3af')+'">'+_esc(w.name)+' '+q.toLocaleString()+'</span>'; }).join('')
+    + (function(){ var sh=0, tot=parseInt(s.qty)||0; whList().forEach(function(w){ if(w.id!==whMain()) sh+=whShare(s, w.id); });
+        return sh>tot ? '<span style="background:#fee2e2;color:#991b1b;border-radius:7px;padding:0 5px;font-weight:800">⚠ คลังรวมเกินยอด / warehouses '+sh+' > total '+tot+'</span>' : ''; })()
+    + '<button type="button" class="btnsm" style="padding:1px 7px;font-size:11px" onclick="whStockDlg(\''+_esc(s.code).replace(/'/g,"\\'")+'\')">🏭 ⇄</button></div>';
+}
+var _whDlgSnap=null;
+function whStockDlg(code){
+  var st=_stockFind(code); if(!st) return;
+  _whDlgSnap={code:st.code, q:{}};
+  whList().forEach(function(w){ _whDlgSnap.q[w.id]=whQty(st, w.id); });
+  var opts=whList().map(function(w){ return '<option value="'+w.id+'">'+_esc(w.name)+'</option>'; }).join('');
+  whModal('<div style="font-size:17px;font-weight:800;margin-bottom:4px">🏭 '+_esc(st.code)+'</div>'
+    +'<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Grade A · รวม / total '+(parseInt(st.qty)||0).toLocaleString()+' pcs'
+    +((parseInt(st.damaged)||0)||(parseInt(st.precut)||0)?' · B/C อยู่ '+_esc(whName(whMain()))+' / B and C stay in '+_esc(whName(whMain())):'')+'</div>'
+    +'<div style="font-weight:800;font-size:13px;margin-bottom:6px">🔢 นับใหม่ / new count</div>'
+    + whList().map(function(w){ return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'
+        +'<span style="flex:1;font-weight:700;color:'+w.color+'">'+_esc(w.name)+(w.id===whMain()?' ★':'')+'</span>'
+        +'<span style="font-size:12px;color:var(--text2);width:70px;text-align:right">ตอนนี้ '+_whDlgSnap.q[w.id].toLocaleString()+'</span>'
+        +'<input type="number" inputmode="numeric" min="0" id="whc-'+w.id+'" placeholder="'+_whDlgSnap.q[w.id]+'" style="width:90px;padding:7px;border:1.5px solid var(--border);border-radius:8px;font-size:15px"></div>'; }).join('')
+    +'<div style="font-size:11px;color:var(--text2);margin-bottom:8px">ช่องว่าง = ไม่เปลี่ยน · ออเดอร์ที่เข้ามาระหว่างนี้ยังถูกหักอยู่ / empty = unchanged · orders that come in meanwhile still count</div>'
+    +'<button type="button" class="btn btng" onclick="whStockSave()">✓ บันทึกการนับ / save count</button>'
+    +'<div style="border-top:1px solid var(--border);margin:14px 0 10px"></div>'
+    +'<div style="font-weight:800;font-size:13px;margin-bottom:6px">⇄ ย้ายของ / move stock</div>'
+    +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+    +'<select id="wht-from" style="width:auto;padding:7px;border-radius:8px">'+opts+'</select> → <select id="wht-to" style="width:auto;padding:7px;border-radius:8px">'+opts.replace('value="'+whMain()+'"','value="'+whMain()+'" selected')+'</select>'
+    +'<input type="number" inputmode="numeric" min="1" id="wht-qty" placeholder="pcs" style="width:80px;padding:7px;border:1.5px solid var(--border);border-radius:8px">'
+    +'<button type="button" class="btnsm" onclick="whTransferBtn()">⇄ ย้าย / move</button></div>'
+    +'<button type="button" class="btn" style="margin-top:14px;background:var(--bg2);border:1px solid var(--border)" onclick="whModalClose()">ปิด / close</button>');
+}
+function whStockSave(){
+  var snap=_whDlgSnap; if(!snap) return;
+  var st=_stockFind(snap.code); if(!st) return;
+  var d={}, sum=0, txt=[];
+  whList().forEach(function(w){
+    var el=document.getElementById('whc-'+w.id); if(!el || el.value==='') return;
+    var n=parseInt(el.value,10); if(isNaN(n) || n<0) return;
+    var dd=n-snap.q[w.id]; if(!dd) return;
+    d[w.id]=dd; sum+=dd; txt.push(whName(w.id)+' '+snap.q[w.id]+'→'+n);
+  });
+  if(!txt.length){ whModalClose(); return; }
+  if(!confirm('บันทึก / save?\n'+st.code+'\n'+txt.join('\n'))) return;
+  if(sum){ st.qty=Math.max(0,(parseInt(st.qty)||0)+sum); stockTxn(st,'qty',sum); }
+  Object.keys(d).forEach(function(W){ whShareAdd(st, W, d[W]); });
+  try{ stAudit('count', st.code, txt.join(' · '), {wh:d}); }catch(e){}
+  whModalClose(); try{ mgStock(); }catch(e){}
+}
+function whTransferBtn(){
+  var snap=_whDlgSnap; if(!snap) return;
+  var f=document.getElementById('wht-from').value, t=document.getElementById('wht-to').value, q=parseInt(document.getElementById('wht-qty').value,10)||0;
+  if(f===t || q<=0){ alert('เลือกคลังต้นทาง/ปลายทาง และจำนวน / pick two warehouses and a quantity'); return; }
+  var r=whTransfer(snap.code, f, t, q);
+  if(r==='short'){ alert('ไม่พอ / not enough in '+whName(f)); return; }
+  if(r!=='ok') return;
+  whModalClose(); try{ mgStock(); }catch(e){}
+}
+// Order-Karte im Büro: wer packt was, wie weit, was muss geholt werden.
+function whOrderBox(o){
+  if(!whOn() || !o || ['delivered','cancelled','shipped'].indexOf(o.status)>=0 || !whLines(o).length) return '';
+  var ic={new:'⏳', packing:'📦', ready:'✅', takeout:'✋'};
+  var parts=whLegacy(o) ? '<span style="color:var(--text2)">ยังไม่ระบุคลัง — คลังที่กดรับจะแพ็ค / no warehouse yet — whoever accepts packs it</span>' : whOfOrder(o).map(function(W){
+    var w=whById(W), codes=whLines(o).filter(function(li){ return whOfLine(o,li)===W; }).map(function(li){ return _esc(li.code)+'×'+li.qty; }).join(', ');
+    return '<span style="border:1.5px solid '+w.color+';border-radius:8px;padding:1px 6px;background:var(--bg)"><b style="color:'+w.color+'">'+_esc(w.name)+'</b> '+(ic[whPartSt(o,W)]||'')+' <span style="color:var(--text2)">'+codes+'</span></span>';
+  }).join(' ');
+  var fetch=whLines(o).filter(function(li){ return li.whFetch; }).map(function(li){ return _esc(li.code)+(li.whFetchQty?' ×'+li.whFetchQty:'')+' ← '+_esc(whName(li.whFetch)); });
+  var can=!window.ofReadOnly && (o.status==='new'||o.status==='packing');
+  return '<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11.5px;margin:3px 0">🏭 '+parts
+    +(fetch.length?' <span class="whfetch">📦 ต้องไปเอา / fetch: '+fetch.join(', ')+'</span>':'')
+    +(can?' <button type="button" class="btnsm" style="padding:1px 7px;font-size:11px" onclick="event.stopPropagation();whOrderDlg(\''+String(o.id).replace(/'/g,"\\'")+'\')">⇄</button>':'')+'</div>';
+}
+function whOrderDlg(id){
+  var o=orders.find(function(x){ return x.id===id; }); if(!o) return;
+  var rows=(o.lineItems||[]).map(function(li, i){
+    if(!WH_PROD[li.type] || !li.code || !(parseInt(li.qty)>0)) return '';
+    var cur=whOfLine(o, li), st=_stockFind(li.code);
+    var opts=whList().filter(function(w){ return w.packs!==false || w.id===cur; }).map(function(w){ return '<option value="'+w.id+'"'+(w.id===cur?' selected':'')+'>'+_esc(w.name)+' ('+(st?whQty(st,w.id):0)+')</option>'; }).join('');
+    return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;font-weight:700">'+_esc(li.code)+' × '+li.qty+gradeMarkHTML(li)+'</span>'
+      +'<select data-i="'+i+'" class="whsel" style="width:auto;max-width:60%;padding:6px;border-radius:8px">'+opts+'</select></div>';
+  }).join('');
+  whModal('<div style="font-size:17px;font-weight:800;margin-bottom:4px">🏭 '+_esc(o.id)+' · '+_esc(o.customer||'')+'</div>'
+    +'<div style="font-size:12px;color:var(--text2);margin-bottom:10px">คลังไหนแพ็คบรรทัดไหน (ในวงเล็บ = สต็อกตอนนี้) / which warehouse packs which line (stock in brackets)</div>'
+    +rows+'<button type="button" class="btn btng" style="margin-top:6px" onclick="whOrderSave(\''+String(o.id).replace(/'/g,"\\'")+'\')">✓ บันทึก / save</button>'
+    +'<button type="button" class="btn" style="margin-top:6px;background:var(--bg2);border:1px solid var(--border)" onclick="whModalClose()">ปิด / close</button>');
+}
+function whOrderSave(id){
+  var o=orders.find(function(x){ return x.id===id; }); if(!o) return;
+  if(o.status!=='new' && o.status!=='packing'){ alert('ออเดอร์แพ็คแล้ว / already packed'); whModalClose(); return; }
+  var moved=[], sels=Array.prototype.slice.call(document.querySelectorAll('#wh-modal-body .whsel'));
+  // Reicht der Bestand im Ziellager? Sonst nachfragen.
+  var short=[];
+  sels.forEach(function(sel){ var li=o.lineItems[parseInt(sel.getAttribute('data-i'),10)];
+    if(!li || whOfLine(o, li)===sel.value || li.grade==='B' || li.grade==='C') return;
+    var have=whQty(_stockFind(li.code), sel.value); if(have < (parseInt(li.qty)||0)) short.push(li.code+' × '+li.qty+' → '+whName(sel.value)+' ('+have+')'); });
+  if(short.length && !confirm('สต็อกไม่พอที่คลังนี้ / not enough stock there:\n'+short.join('\n')+'\n\nย้ายไหม? / move anyway?')) return;
+  var before={}; whOfOrder(o).forEach(function(W){ before[W]={st:whPartSt(o, W), sig:whSig(o, W)}; });
+  sels.forEach(function(sel){
+    var i=parseInt(sel.getAttribute('data-i'),10), li=o.lineItems[i]; if(!li) return;
+    var from=whOfLine(o, li);
+    if(whMoveLine(o, i, sel.value)) moved.push(li.code+' '+whName(from)+'→'+whName(sel.value));
+  });
+  whModalClose();
+  if(!moved.length) return;
+  // Teile nachziehen: wer schon dran war und etwas dazubekommt oder abgibt, packt nach.
+  if(o.status==='packing'){
+    var ph=orderPhotoCount(o.id,'warehouse'), now=whOfOrder(o);
+    now.forEach(function(W){ var b=before[W];
+      if(!b) whRecWrite(o, W, {st:'new'});
+      else if(b.st==='ready' && b.sig!==whSig(o, W)) whRecWrite(o, W, {st:'packing', ph0:ph}); });
+    Object.keys(before).forEach(function(W){ var b=before[W];
+      if(now.indexOf(W)<0 && (b.st==='packing' || b.st==='ready')) whRecWrite(o, W, {st:'takeout', old:b.sig}); });
+    try{ whTryFinish(o); }catch(e){}
+  }
+  var who=(kpUser&&kpUser.name)||'Office';
+  try{ auditAdd({type:'wh-move', orderId:o.id, by:who, detail:moved.join(' · ')}); }catch(e){}
+  try{ addLog('Order '+o.id+' warehouse: '+moved.join(', ')+' ('+who+')','~'); }catch(e){}
+  syncOrders(); ofRenderOrders();
+  try{ if(document.getElementById('s-warehouse').classList.contains('active')) whRender(); }catch(e){}
+}
+// Kopfzeile im Stock-Tab + Einstellungen (Liste, Hauptlager, an/aus).
+function whMgBar(){
+  var el=document.getElementById('wh-mgbar'); if(!el) return;
+  if(!whStockUI() && !kpCanManage()){ el.innerHTML=''; return; }
+  el.innerHTML='<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:12px">'
+    +(!whOn() && whStockUI() ? '<span style="background:#fef3c7;color:#92400e;border-radius:8px;padding:2px 8px;font-weight:800">🔢 นับสต็อก / counting</span>' : '')
+    +(whStockUI()? whList().map(function(w){ return '<span style="background:'+w.color+';color:#fff;border-radius:8px;padding:2px 8px;font-weight:800">'+_esc(w.name)+(w.id===whMain()?' ★':'')+(w.packs===false?' · สำรอง':'')+'</span>'; }).join('')
+           : '<span style="color:var(--text2)">🏭 แยกคลัง: ปิดอยู่ / per-warehouse stock: off</span>')
+    +(kpCanManage()?'<button type="button" class="btnsm" style="padding:2px 8px" onclick="whCfgDlg()">⚙️</button>':'')+'</div>';
+}
+var _whCfgDraft=null;
+function whCfgDlg(){
+  _whCfgDraft=JSON.parse(JSON.stringify(whCfg())); _whCfgDraft.list=whList().map(function(w){ return Object.assign({},w); });
+  _whCfgDraft.main=whMain(); _whCfgDraft.mode=(window.whConfig && window.whConfig.enabled) ? 'on' : ((window.whConfig && window.whConfig.counting) ? 'count' : 'off');
+  whCfgDraw();
+}
+function whCfgDraw(){
+  var c=_whCfgDraft;
+  whModal('<div style="font-size:17px;font-weight:800;margin-bottom:8px">⚙️ คลังสินค้า / warehouses</div>'
+    + c.list.map(function(w,i){ return '<div style="border:1.5px solid '+_esc(w.color||'#64748b')+';border-radius:10px;padding:8px;margin-bottom:8px">'
+        +'<div style="display:flex;align-items:center;gap:8px">'
+        +'<input type="color" value="'+_esc(w.color||'#64748b')+'" onchange="_whCfgDraft.list['+i+'].color=this.value;whCfgDraw()" style="width:38px;min-width:38px;height:32px;border:none;padding:0;background:none">'
+        +'<input type="text" value="'+_esc(w.name)+'" onchange="_whCfgDraft.list['+i+'].name=this.value" style="flex:1;width:auto;padding:7px;border:1.5px solid var(--border);border-radius:8px">'
+        +'<button type="button" class="btnsm" style="padding:4px 9px;flex-shrink:0" onclick="whCfgDel('+i+')">✕</button></div>'
+        +'<div style="display:flex;gap:16px;margin-top:6px;font-size:12px">'
+        +'<label style="display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="radio" name="whmain" style="width:auto;margin:0" '+(c.main===w.id?'checked':'')+' onchange="_whCfgDraft.main=\''+w.id+'\'"> ★ หลัก / main</label>'
+        +'<label style="display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="checkbox" style="width:auto;margin:0" '+(w.packs!==false?'checked':'')+' onchange="_whCfgDraft.list['+i+'].packs=this.checked"> แพ็คที่นี่ / packs here</label>'
+        +'</div></div>'; }).join('')
+    +'<button type="button" class="btnsm" onclick="whCfgAdd()">＋ เพิ่มคลัง / add</button>'
+    +'<div style="font-size:11px;color:var(--text2);margin:8px 0">★ หลัก = คลังที่ได้ออเดอร์ก่อน และเก็บ Grade B/C · แพ็ค = มีคนแพ็คที่นั่น (ไม่ติ๊ก = คลังสำรอง ได้แค่ "ไปเอา")<br>★ main = gets orders first and holds Grade B/C · packs = people pack there (off = reserve only, "fetch" hint)</div>'
+    +'<div style="display:flex;gap:6px;margin:10px 0">'+[['off','⏸ ปิด / OFF','#e5e7eb'],['count','🔢 นับสต็อก / COUNT','#fef3c7'],['on','✅ เปิด / ON','#dcfce7']].map(function(m){
+        return '<button type="button" onclick="_whCfgDraft.mode=\''+m[0]+'\';whCfgDraw()" style="flex:1;padding:9px 4px;border-radius:10px;font-weight:800;font-size:12px;cursor:pointer;color:'+(c.mode===m[0]?'#111':'var(--text)')+';background:'+(c.mode===m[0]?m[2]:'transparent')+';border:2px solid '+(c.mode===m[0]?'#111':'var(--border)')+'">'+m[1]+'</button>'; }).join('')+'</div>'
+    +'<div style="font-size:11px;color:var(--text2);margin-bottom:8px">'+({off:'ทุกอย่างเหมือนเดิม / everything as before',count:'สต็อกแท็บแสดงช่องนับแยกคลัง · ออเดอร์ยังเหมือนเดิม / Stock tab shows per-warehouse counts · orders unchanged',on:'ออเดอร์แบ่งตามคลัง · จอคลังแยกตามลิงก์ / orders are split by warehouse · each link shows its own warehouse'})[c.mode]+'</div>'
+    +'<button type="button" class="btn btng" onclick="whCfgSave()">✓ บันทึก / save</button>'
+    +'<button type="button" class="btn" style="margin-top:6px;background:var(--bg2);border:1px solid var(--border)" onclick="whModalClose()">ปิด / close</button>', true);
+}
+function whCfgAdd(){
+  var c=_whCfgDraft, n=1; while(c.list.some(function(w){ return w.id==='L'+n; })) n++;
+  c.list.push({id:'L'+n, name:'คลัง '+n, color:'#0891b2', packs:true}); whCfgDraw();
+}
+function whCfgDel(i){
+  var c=_whCfgDraft, w=c.list[i]; if(!w) return;
+  if(w.id===c.main || w.id===whMain()){ alert('ลบคลังหลักไม่ได้ / the main warehouse cannot be removed'); return; }
+  var stock=(stockItems||[]).filter(function(s){ return whShare(s, w.id)>0; }).length;
+  var open=orders.filter(function(o){ return ['new','packing'].indexOf(o.status)>=0 && whLines(o).some(function(li){ return li.wh===w.id; }); }).length;
+  if(stock || open){ alert('ยังมีของ/ออเดอร์อยู่ที่ '+w.name+' / still in use: '+stock+' codes with stock · '+open+' open orders\nย้ายออกก่อน / move them first'); return; }
+  c.list.splice(i,1); whCfgDraw();
+}
+function whCfgSave(){
+  var c=_whCfgDraft; if(!c) return;
+  if(!c.list.length || !c.list.some(function(w){ return w.id===c.main; })){ alert('ต้องมีคลังหลัก / pick a main warehouse'); return; }
+  if(c.list.some(function(w){ return w.id===c.main && w.packs===false; })){ alert('คลังหลักต้องเป็นคลังที่แพ็ค / the main warehouse must be a packing warehouse'); return; }
+  // Hauptlager = Rest. Wechselt es, behält jedes Lager seine Menge: Anteile umrechnen.
+  var _oldMain=whMain(), _conv=[];
+  if(c.main!==_oldMain){
+    _conv=(stockItems||[]).filter(function(s){ return whList().some(function(w){ return whShare(s, w.id)>0; }); })
+      .map(function(s){ var q={}; whList().forEach(function(w){ q[w.id]=whQty(s, w.id); }); return {s:s, q:q}; });
+    if(_conv.length && !confirm('เปลี่ยนคลังหลัก / change main warehouse: '+whName(_oldMain)+' → '+((c.list.find(function(w){ return w.id===c.main; })||{}).name||c.main)
+      +'\nสต็อกแต่ละคลังยังเท่าเดิม ('+_conv.length+' รหัส) / every warehouse keeps its stock ('+_conv.length+' codes)')) return;
+  }
+  var was=!!(window.whConfig && window.whConfig.enabled);
+  if(c.mode==='on' && !was && !(typeof KP_TEST!=='undefined' && KP_TEST)){
+    if(!confirm('เปิดใช้แยกคลังตอนนี้? / Switch per-warehouse stock ON now?\n\nทำหลังนับสต็อกครบทุกคลังแล้วเท่านั้น\nOnly after every warehouse has been counted.')) return;
+  }
+  var out={enabled:c.mode==='on', counting:c.mode==='count', main:c.main, list:c.list.map(function(w){ return {id:w.id, name:String(w.name||w.id).trim()||w.id, color:w.color||'#64748b', packs:w.packs!==false}; })};
+  window.fbDB.ref('whConfig').set(out).then(function(){
+    try{ auditAdd({type:'wh-config', by:(kpUser&&kpUser.name)||'', detail:(out.enabled?'ON':(out.counting?'COUNT':'OFF'))+' · main '+out.main+' · '+out.list.map(function(w){ return w.id+'='+w.name+(w.packs?'':'(reserve)'); }).join(', ')}); }catch(e){}
+  }).catch(function(e){ alert('❌ '+(e&&e.message||e)); });
+  window.whConfig=out;
+  _conv.forEach(function(x){ out.list.forEach(function(w){
+    var target=(w.id===out.main) ? 0 : (x.q[w.id]||0), cur=parseInt((x.s.wq||{})[w.id])||0, d=target-cur;
+    if(d){ x.s.wq=x.s.wq||{}; x.s.wq[w.id]=Math.max(0, cur+d); stockTxn(x.s, 'wq/'+w.id, d); } }); });
+  // Einschalten: alle Geräte laden neu, damit kein alter Tab ohne Lagerlogik weiterläuft.
+  if(out.enabled && !was && !(typeof KP_TEST!=='undefined' && KP_TEST)){
+    try{ window.fbDB.ref('appVersion').update({ build: KP_BUILD, force: Date.now(), at: Date.now(), by: (typeof ofWho==='function' ? ofWho() : '') }); }catch(e){}
+  }
+  whModalClose(); try{ mgStock(); }catch(e){}
+}
+
 function deductOrderStock(o){
   // A cancelled order holds no goods — covers the sheet import, the retro-deduction
   // and edits of cancelled orders, which all used to take its goods (again).
   if(!o || !o.lineItems || o._stockDeducted || o.status==='cancelled' || typeof stockItems==='undefined') return;
   var PRODUCT={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1}, miss=[];
+  try{ if(whOn()) whAssign(o); }catch(e){ console.error('whAssign', e); }
   o.lineItems.forEach(function(li){
     if(!PRODUCT[li.type]) return;
     var code=(li.code||'').toUpperCase().trim();
     var qty=parseInt(li.qty)||0;
     if(!code||!qty) return;
-    if(!stockBucketDeduct(code, qty, li.grade, li.cutLen)) miss.push(code+(li.grade==='C'?' '+(li.cutLen||'?')+'cm':''));
+    if(!stockBucketDeduct(code, qty, li.grade, li.cutLen, li.wh)) miss.push(code+(li.grade==='C'?' '+(li.cutLen||'?')+'cm':''));
   });
   o._stockMiss = miss.length ? miss : null;   // shown red on the order card
   o._stockDeducted = true; // mark so it's never deducted twice
@@ -29493,6 +30195,7 @@ function stockReturnOrder(o, why, prev){
   if(!o || !o._stockDeducted) return false;
   if(['shipped','delivered'].indexOf(prev)>=0 && !confirm('ของถึงลูกค้า/ขนส่งแล้ว — คืนเข้าสต็อกไหม?\nThe goods already went to the customer/carrier — put them back into stock?\n\nOK = ของกลับมาแล้ว / goods came back\nCancel = ไม่คืน / leave stock as it is')) return false;
   addOrderStock(o); o._stockDeducted=false; o._stockReturned=Date.now();
+  try{ if(whOn() && !whTouched(o)) whLines(o).forEach(function(li){ whUnfetch(o, li); }); }catch(e){}
   try{ stAudit('return', o.id, (why||'cancel')+' · '+[o.panels,o.lcorner].filter(function(x){return x&&x!=='—';}).join(' · '), {orderId:o.id}); }catch(e){}
   try{ syncStockItems(); syncPrecut(); }catch(e){}
   try{ if(typeof mgStock==='function') mgStock(); if(typeof ofRenderStock==='function') ofRenderStock(); }catch(e){}
@@ -29513,7 +30216,7 @@ function addOrderStock(o){
     if(!PRODUCT[li.type]) return;
     var code=(li.code||'').toUpperCase().trim(); var qty=parseInt(li.qty)||0;
     if(!code||!qty) return;
-    stockBucketAdd(code, qty, li.grade, li.cutLen);
+    stockBucketAdd(code, qty, li.grade, li.cutLen, li.wh);
   });
 }
 // Signature of an order's product/financial data — to detect sheet changes.
@@ -29538,6 +30241,7 @@ function mirrorApplyUpdate(ex, n){
     ex.statusLog=[{status:'new',time:'00:00',by:'Mirror import'}];
   }
   if(ex._stockDeducted){ addOrderStock(ex); ex._stockDeducted=false; } // give old qty back
+  try{ whCarry(ex.lineItems, n.lineItems, ex); }catch(e){}
   ex.panels=n.panels; ex.lcorner=n.lcorner; ex.lineItems=n.lineItems;
   ex.clips=n.clips; ex.total=n.total; ex.boxes=n.boxes;
   ex.customer=n.customer; ex.address=n.address; ex.phone=n.phone; ex.location=n.location; ex.zone=n.zone; ex.contact=n.contact; ex.deliveryRound=n.deliveryRound; ex.date=n.date;
@@ -30258,9 +30962,9 @@ function toggleWhStock() {
 
 
 function whRenderPacking() {
-  var packingOrders = orders.filter(function(o){ return o.status==='packing'; });
+  var packingOrders = whPackingOrders();
   // Cancelled orders that were packed and now need physical unpacking
-  var cancelUnpack = orders.filter(function(o){ return o.status==='cancelled' && o.whCancelStage==='unpack' && !o.whCancelAck; });
+  var cancelUnpack = whCancelUnpackList();
   var cnt = document.getElementById('wh-pkgcnt');
   if(cnt) cnt.textContent = packingOrders.length + cancelUnpack.length;  // tab badge = total being packed (unfiltered)
 
@@ -30284,8 +30988,9 @@ function whRenderPacking() {
 
   var cancelUnpackHTML = cancelUnpack.map(function(o){ return whCancelCard(o, 'unpack'); }).join('');
   el.innerHTML = cancelUnpackHTML + packingOrders.map(function(o) {
-    var panels = (o.lineItems||[]).filter(function(i){return i.type==='panel';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
-    var edges = (o.lineItems||[]).filter(function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';}).map(function(i){return i.code+'×'+i.qty+gradeMarkHTML(i);}).join(', ')||'—';
+    if(whOn() && whPartSt(o, WH_CUR)==='takeout') return whTakeoutCard(o);
+    var panels = whItemStr(o, function(i){return i.type==='panel';});
+    var edges = whItemStr(o, function(i){return i.type==='lcorner'||i.type==='utrim'||i.type==='ttrim'||i.type==='uedge'||i.type==='tedge';});
     var pcnt = orderPhotoCount(o.id,'warehouse');
     return '<div class="card" style="margin-bottom:12px'+(o.cantFinish?';background:#fef2f2;border:1.5px solid #fca5a5':'')+'">'+
       (o.cantFinish?'<div style="background:#fee2e2;color:#dc2626;border-radius:var(--rs);padding:5px 9px;font-size:11px;font-weight:800;margin-bottom:8px">'+wtx('tag_cantfinish')+(o.cantFinishReason?' — <span style="font-weight:600">'+o.cantFinishReason+'</span>':'')+'</div>':'')+
@@ -30293,19 +30998,19 @@ function whRenderPacking() {
       '<span style="font-size:20px;font-weight:800">'+o.id+'</span>'+
       '<span style="display:flex;align-items:center;gap:8px">'+kpcOrderBubble(o.id)+'<span class="badge" style="background:#dbeafe;color:#1d4ed8">'+wtx('badge_packing')+'</span></span>'+
       '</div>'+
-      '<div style="font-size:13px;color:var(--text2);margin-bottom:8px">'+o.zone+' · '+o.customer+'</div>'+
+      whPartHint(o)+'<div style="font-size:13px;color:var(--text2);margin-bottom:8px">'+o.zone+' · '+o.customer+'</div>'+
       (o.changeReq&&(o.changeReq.status==='pending'||o.changeReq.status==='confirmed')?(function(){var _cr=o.changeReq,_p=_cr.status==='pending';return '<div style="background:'+(_p?'#fff7ed':'#f0fdf4')+';color:'+(_p?'#ea580c':'#16a34a')+';border:1.5px solid '+(_p?'#fed7aa':'#bbf7d0')+';border-radius:var(--rs);padding:7px 10px;font-size:12px;margin-bottom:8px"><div style="font-weight:800;margin-bottom:3px">'+(_p?wtx('tag_change'):wtx('tag_changed'))+'</div><div style="font-weight:700">'+coDiffText(_cr)+'</div><div style="margin-top:3px;color:#888"><s>เดิม: '+coProdText(_cr.oldItems)+'</s></div><div style="font-weight:700;color:#16a34a">ใหม่: '+coProdText(_cr.newItems)+'</div></div>';})():'')+
       '<div class="pkbox"><div class="pkrow"><span class="pklbl">'+wtx('lbl_panels')+'</span><span class="pkval">'+panels+'</span></div>'+
       '<div class="pkrow"><span class="pklbl">'+wtx('lbl_edges')+'</span><span class="pkval">'+edges+'</span></div>'+
-      whClipRows(o)+'</div>'+
+      whClipRowsFor(o)+'</div>'+
       '<div style="display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px;background:var(--bg2);border-radius:var(--rs);border:1px solid var(--border)">'+
       '<label style="font-size:13px;font-weight:600;white-space:nowrap;flex-shrink:0">📦 CTN:</label>'+
-      '<input type="number" id="ctn-'+o.id+'" value="'+(o.ctn||'')+'" min="1" placeholder="'+wtx('ph_ctn')+'" oninput="whPackFieldInput(\''+o.id+'\',\'ctn\',this.value)" style="flex:1;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rs);font-size:16px;font-weight:700;text-align:center;background:var(--bg);color:var(--text)">'+
+      '<input type="number" id="ctn-'+o.id+'" value="'+(whSplit(o)?whDraftVal(o,'ctn'):(o.ctn||''))+'" min="1" placeholder="'+wtx('ph_ctn')+'" oninput="whPackFieldInput(\''+o.id+'\',\'ctn\',this.value)" style="flex:1;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rs);font-size:16px;font-weight:700;text-align:center;background:var(--bg);color:var(--text)">'+
       '<span style="font-size:12px;color:var(--text2);white-space:nowrap">'+wtx('cartons')+'</span>'+
       '</div>'+
       '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px;background:var(--bg2);border-radius:var(--rs);border:1px solid var(--border)">'+
       '<label style="font-size:13px;font-weight:600;white-space:nowrap;flex-shrink:0;color:#ea580c">🧶 Bundle:</label>'+
-      '<input type="number" id="bundle-'+o.id+'" value="'+(o.bundle||'')+'" min="0" placeholder="'+wtx('ph_bundle')+'" oninput="whPackFieldInput(\''+o.id+'\',\'bundle\',this.value)" style="flex:1;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rs);font-size:16px;font-weight:700;text-align:center;background:var(--bg);color:var(--text)">'+
+      '<input type="number" id="bundle-'+o.id+'" value="'+(whSplit(o)?whDraftVal(o,'bundle'):(o.bundle||''))+'" min="0" placeholder="'+wtx('ph_bundle')+'" oninput="whPackFieldInput(\''+o.id+'\',\'bundle\',this.value)" style="flex:1;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--rs);font-size:16px;font-weight:700;text-align:center;background:var(--bg);color:var(--text)">'+
       '<span style="font-size:12px;color:var(--text2);white-space:nowrap">'+wtx('bundles_unit')+'</span>'+
       '</div>'+
       // Packers — multi-select who was involved in packing
@@ -30377,6 +31082,7 @@ function whTogglePacker(id, btn){
 function whPackFieldInput(id, field, val){
   var o=orders.find(function(x){return x.id===id;}); if(!o) return;
   var n=parseInt(val,10);
+  if(whSplit(o)){ window._whDraft[id+'|'+field]=(val===''||isNaN(n)||n<0)?'':n; return; }   // je Lager eigene Kartons, gespeichert beim Fertig-Tippen
   o[field] = (val===''||isNaN(n)||n<0) ? '' : n;
 }
 // Read the current CTN/bundle inputs into the order (belt-and-suspenders before a re-render).
@@ -30428,6 +31134,15 @@ function whBackToPacking(btn) {
   if(!ord) return;
   if(_whMovedOn(ord)) return;
   var _oldSt=ord.status;
+  if(whSplit(ord)){
+    // Nur dieser Teil geht zurück; die anderen Lager bleiben, wie sie sind.
+    var _W=whPartCur(ord), _sn=whSnap(ord), _ph={ph0:orderPhotoCount(id,'warehouse')};
+    if(_oldSt==='packing'){ whRecWrite(ord, _W, Object.assign({}, _sn[_W]||{}, {st:'packing'}, _ph)); whRender(); whRenderPacking(); ofRenderOrders(); return; }
+    ord.status='packing'; addStatusLog(ord, 'packing', 'Warehouse'); auditStatus(id,_oldSt,'packing','Warehouse');
+    whRestore(ord, _sn, _W, 'packing', _ph);
+    addLog('Order '+id+' '+whName(_W)+' back to packing', '-');
+    whRender(); whRenderPacking(); ofRenderOrders(); syncOrders(); return;
+  }
   ord.status = 'packing';
   addStatusLog(ord, 'packing', 'Warehouse');
   auditStatus(id,_oldSt,'packing','Warehouse');
@@ -30444,6 +31159,12 @@ function whBackToNew(btn) {
   if(!ord) return;
   if(_whMovedOn(ord)) return;
   var _oldSt=ord.status;
+  if(whSplit(ord)){
+    // Nur dieser Teil geht zurück; die Bestellung bleibt "packing", solange ein anderes Lager dran ist.
+    var _W=whPartCur(ord);
+    var _busy=whOfOrder(ord).some(function(W){ return W!==_W && whPartSt(ord, W)!=='new'; });
+    if(_busy){ whRecWrite(ord, _W, {st:'new'}); whRender(); whRenderPacking(); ofRenderOrders(); return; }
+  }
   ord.status = 'new';
   addStatusLog(ord,'new','Warehouse');
   auditStatus(id,_oldSt,'new','Warehouse');
@@ -30458,6 +31179,7 @@ function whDonePacking(btn) {
   var ord = orders.find(function(x){return x.id===id;});
   if(!ord) return;
   if(_whMovedOn(ord)) return;
+  if(whSplit(ord)){ whDonePart(ord); return; }   // geteilt: nur dieser Teil, "ready" per Transaktion
   // Require a pack photo before finishing. For a re-pack after a change, require at
   // least one NEW photo (count must exceed the baseline captured at confirm time).
   var _base = (typeof ord._repackPhotoBase==='number') ? ord._repackPhotoBase : null;
@@ -30481,6 +31203,10 @@ function whDonePacking(btn) {
   var bundleInput = document.getElementById('bundle-'+id);
   var bundleVal = bundleInput ? (parseInt(bundleInput.value)||0) : 0;
   ord.bundle = bundleVal;
+  whDoneTail(ord, id, ctnVal, bundleVal);
+}
+// Abschluss "fertig gepackt" (auch für geteilte Bestellungen, siehe whTryFinish).
+function whDoneTail(ord, id, ctnVal, bundleVal){
   var _oldSt=ord.status;
   // An instore sale that went through the warehouse is handed over the moment it
   // is packed — the customer is at the counter, there is no tour to wait for.
@@ -30518,7 +31244,7 @@ function whAcceptBtnSafe(btn) {
     // Orders might not be loaded yet — retry once after short delay
     setTimeout(function(){
       var ord2=orders.find(function(x){return x.id===id;});
-      if(ord2){if(_whMovedOn(ord2))return;var _o2=ord2.status;ord2.status='packing';addStatusLog(ord2,'packing','Warehouse');auditStatus(id,_o2,'packing','Warehouse');addLog('Order '+id+' accepted','+');whRender();ofRenderOrders();syncOrders();}
+      if(ord2){ whAcceptBtnSafe(btn); }
       else{alert('Order not found. Please refresh / โปรดรีเฟรช');}
     },600);
     return;
@@ -30526,10 +31252,17 @@ function whAcceptBtnSafe(btn) {
   if(_whMovedOn(ord)) return;
   var _by = (typeof currentStaffName!=='undefined' && currentStaffName) ? currentStaffName : 'Warehouse';
   var _oldSt=ord.status;
+  if(whOn()) whClaim(ord, WH_CUR);   // Bestellung von vor dem Einschalten: dieses Lager übernimmt sie
   ord.status = 'packing';
-  ord.acceptedBy = _by; ord.acceptedAt = Date.now();
-  addStatusLog(ord, 'packing', _by);
-  auditStatus(id,_oldSt,'packing',_by);
+  if(whOn() && _oldSt==='packing'){
+    // Ein anderes Lager packt schon — kein zweiter Statuseintrag, nur dieser Teil.
+    try{ auditAdd({type:'wh-part', orderId:id, by:_by, detail:whName(whPartCur(ord))+' รับแล้ว / accepted'}); }catch(e){}
+  } else {
+    ord.acceptedBy = _by; ord.acceptedAt = Date.now();
+    addStatusLog(ord, 'packing', _by);
+    auditStatus(id,_oldSt,'packing',_by);
+  }
+  if(whSplit(ord)) whRecWrite(ord, whPartCur(ord), {st:'packing', by:_by, ph0:orderPhotoCount(id,'warehouse')});
   addLog('Order '+id+' accepted', '+');
   whRender();
   ofRenderOrders();
@@ -48709,6 +49442,93 @@ function acRenderData(){
   <span id="app-refresh-icon" style="position:absolute;inset:7px;border-radius:50%;border:3px solid rgba(255,255,255,0.3);border-top-color:#fff;box-sizing:border-box"></span>
   <span style="font-size:16px;font-weight:800;letter-spacing:.5px;z-index:1;color:#fff">KP</span>
 </button>
+
+<script>
+/* ═══ LAGER-TEST: Banner + Testdaten ═══════════════════════════════════════
+   Nur auf der Testseite index-test.html (KP_TEST). "Copy live data" holt eine
+   KOPIE der echten Daten nach lagertest/ — gelesen wird v2/, geschrieben NUR
+   lagertest/. Kopiert werden Arbeitsdaten (Mitarbeiter, Stock, Container, offene
+   Orders, Touren …); Fotos und grosse Bilddaten (data:-URLs) bleiben draussen.
+   "Test split" verteilt den Stock zum Ausprobieren auf die Lager — die echte
+   Verteilung kommt erst mit der Zählung. */
+(function(){
+  if(typeof KP_TEST==='undefined' || !KP_TEST) return;
+  var LT_NODES=['staffList','stockItems','precutItems','containerLog','incomingItems','activeTours','orderCounters',
+                'receiptCounter','soldOut','homeLoc','shipperLoc','handoverLoc','webCatalog','priceList','drivers'];
+  var LT_OPEN={new:1,packing:1,ready:1,loaded:1,shipped:1};
+  function strip(v){
+    if(typeof v==='string') return (v.length>2000 && v.slice(0,5)==='data:') ? '' : v;
+    if(Array.isArray(v)) return v.map(strip);
+    if(v && typeof v==='object'){ var o={}; Object.keys(v).forEach(function(k){ if(k==='docs') return; o[k]=strip(v[k]); }); return o; }
+    return v;
+  }
+  function msg(t){ var m=document.getElementById('lt-msg'); if(m) m.textContent=t||''; }
+  window.ltSeed=function(){
+    if(!confirm('🧪 คัดลอกข้อมูลจริงมาทดสอบ?\nCopy the LIVE data into the test area?\n\nทุกอย่างในหน้าทดสอบจะถูกเขียนทับ / everything on the TEST page is replaced.\nของจริงไม่เปลี่ยน / the real app is not touched.')) return;
+    var R=window.fbTrueRoot; if(!R){ alert('No connection'); return; }
+    msg('⏳ copying…');
+    var out={};
+    Promise.resolve(window.fbAuthReady).then(function(){
+      return Promise.all(LT_NODES.map(function(n){
+        return R.ref('v2/'+n).once('value').then(function(sn){ var v=sn.val(); if(v!=null) out[n]=strip(v); });
+      }).concat([
+        R.ref('v2/orders').once('value').then(function(sn){
+          var all=sn.val()||{}, keep={}, ids={};
+          Object.keys(all).forEach(function(k){ var o=all[k]; if(o && LT_OPEN[o.status]){ keep[k]=strip(o); ids[o.id]=1; } });
+          out.orders=keep; out._ids=ids;
+        }),
+        R.ref('v2/wOrders').once('value').then(function(sn){ out._w=sn.val()||{}; })
+      ]));
+    }).then(function(){
+      var w={}; Object.keys(out._w||{}).forEach(function(k){ var x=out._w[k]; if(x && out._ids[x.id]) w[k]=x; });
+      out.wOrders=w; delete out._w; delete out._ids;
+      var cfg=JSON.parse(JSON.stringify(WH_DEFAULT)); cfg.enabled=true; out.whConfig=cfg;
+      out._seededAt=Date.now();
+      return R.ref('lagertest').set(out);
+    }).then(function(){
+      alert('✓ copied: '+Object.keys(out.orders||{}).length+' orders · '+(Array.isArray(out.stockItems)?out.stockItems.length:Object.keys(out.stockItems||{}).length)+' stock items\n\nตอนนี้สต็อกอยู่คลัง 2 ทั้งหมด → กด "Test split" เพื่อแบ่งทดลอง\nAll stock is in warehouse 2 now → tap "Test split" to spread it for testing.');
+      location.reload();
+    }).catch(function(e){ alert('❌ '+(e&&e.message||e)); msg(''); });
+  };
+  // Zum Ausprobieren: je Code ~35 % nach Lager 1, ~15 % nach Lager 3 (Rest Lager 2).
+  window.ltSplit=function(){
+    if(!confirm('🎲 แบ่งสต็อกทดลอง? / Spread the TEST stock over the warehouses?\n~35% คลัง 1 · ~15% คลัง 3 · ที่เหลือ คลัง 2')) return;
+    var R=window.fbTrueRoot, upd={}, n=0;
+    (stockItems||[]).forEach(function(st){
+      if(!st || !st.code) return;
+      var q=Math.max(0, parseInt(st.qty)||0);
+      var a=Math.floor(q*0.35), c=Math.floor(q*0.15);
+      upd[_fbKey(st.code)+'/wq']= (a||c) ? {L1:a, L3:c} : null; n++;
+    });
+    R.ref('lagertest/stockItems').update(upd).then(function(){ alert('✓ '+n+' codes'); location.reload(); }).catch(function(e){ alert('❌ '+(e&&e.message||e)); });
+  };
+  function banner(){
+    if(document.getElementById('lt-banner')) return;
+    var b=document.createElement('div'); b.id='lt-banner';
+    b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:9000;background:#7c3aed;color:#fff;border-radius:18px;padding:6px 12px;font-size:12px;font-weight:800;box-shadow:0 3px 12px rgba(0,0,0,.25);cursor:pointer;max-width:calc(100vw - 16px)';
+    b.innerHTML='🧪 TEST · '+_esc(whName(WH_CUR))+' <span id="lt-msg" style="font-weight:600"></span>';
+    b.onclick=function(){
+      var box=document.getElementById('lt-menu');
+      if(box){ box.remove(); return; }
+      box=document.createElement('div'); box.id='lt-menu';
+      box.style.cssText='position:fixed;left:8px;bottom:46px;z-index:9001;background:var(--bg,#fff);color:var(--text,#111);border:2px solid #7c3aed;border-radius:12px;padding:10px;width:290px;max-width:calc(100vw - 16px);font-size:12.5px;box-shadow:0 6px 24px rgba(0,0,0,.3)';
+      var base=location.href.replace(/[?#].*$/,'').replace(/[^\/]*$/,'');
+      var link=function(file, W){ var w=whById(W); return '<a href="'+base+file+'?wh='+whNo(W)+'"'+(file.indexOf('display')>=0?' target="_blank"':'')+' style="color:'+w.color+';font-weight:800">'+_esc(w.name)+'</a>'; };
+      var packs=whPackIds();
+      box.innerHTML='<div style="font-weight:800;margin-bottom:6px">🧪 หน้าทดสอบคลัง / warehouse test page</div>'
+        +'<div style="color:#666;line-height:1.5;margin-bottom:8px">ข้อมูลแยกจากของจริง ไม่ส่งไป Sheet/เว็บไซต์<br>Separate data — nothing goes to the real app, the Sheet or the website.</div>'
+        +'<button type="button" onclick="ltSeed()" style="width:100%;padding:9px;border:none;border-radius:8px;background:#7c3aed;color:#fff;font-weight:800;cursor:pointer">📥 คัดลอกข้อมูลจริง / copy live data</button>'
+        +'<button type="button" onclick="ltSplit()" style="width:100%;margin-top:6px;padding:9px;border:1.5px solid #7c3aed;border-radius:8px;background:#fff;color:#7c3aed;font-weight:800;cursor:pointer">🎲 แบ่งสต็อกทดลอง / test split</button>'
+        +'<div style="margin-top:8px;line-height:1.8">📱 แอปคลัง / app: '+packs.map(function(W){ return link('index-test.html', W); }).join(' · ')
+        +'<br>📺 จอคลัง / display: '+packs.map(function(W){ return link('warehouse-display-test.html', W); }).join(' · ')+'</div>';
+      document.body.appendChild(box);
+    };
+    document.body.appendChild(b);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', banner); else banner();
+  document.title='🧪 TEST · '+document.title;
+})();
+</script>
 
 </body>
 </html>
