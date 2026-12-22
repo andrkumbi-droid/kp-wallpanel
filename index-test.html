@@ -9395,7 +9395,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261221003;
+var KP_BUILD = 20261222001;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -14995,6 +14995,9 @@ function ofRenderTour(){
         if(o && (o.status==='delivered'||o.status==='shipped'||o.status==='cancelled')){ t.status[id]=o.status; _recon=true; }
       });
     });
+    // +100 ฿/CTN for the far south — written here because this is where every
+    // change to a tour or an order passes by (cartons known, stop cancelled, km on).
+    try{ if(tourRmtSyncAll()) _recon=true; }catch(e){}
     if(_recon) syncTours();
   }catch(e){}
   // OVERVIEW: all ready + loaded orders with driver assignment
@@ -15537,7 +15540,7 @@ function ofRenderTour(){
             +'<span style="font-size:12px;color:var(--text2);white-space:nowrap">📦 CTN:</span>'
             +'<input type="number" class="kpamt" min="0" value="'+(t.ctnCount!=null&&t.ctnCount!==''?t.ctnCount:'')+'" placeholder="'+_ctnLoaded+'" title="จำนวน CTN จริงที่ขึ้นรถ / cartons actually loaded" onclick="event.stopPropagation()" onchange="ofSetTourCtn(\''+t.id+'\',this.value)" '+(ro?'readonly ':'')+'style="'+_inp+';width:62px;flex:0 0 62px">'
             +'<span style="font-size:12px;color:var(--text2)">×</span>'
-            +'<input type="number" class="kpamt" min="0" value="'+_cr+'" title="ค่าจ้างต่อ CTN — ปกติ 350, ภาคใต้ 400 / pay per carton" onclick="event.stopPropagation()" onchange="ofSetTourCtnRate(\''+t.id+'\',this.value)" '+(ro?'readonly ':'')+'style="'+_inp+';width:62px;flex:0 0 62px">'
+            +'<input type="number" class="kpamt" min="0" value="'+_cr+'" title="ค่าจ้างต่อ CTN — 350 ทุกภาค (ยะลา ปัตตานี นราธิวาส +100/CTN อัตโนมัติ) / pay per carton — 350 everywhere, far south +100 per carton automatically" onclick="event.stopPropagation()" onchange="ofSetTourCtnRate(\''+t.id+'\',this.value)" '+(ro?'readonly ':'')+'style="'+_inp+';width:62px;flex:0 0 62px">'
             +'<span style="font-size:12px;color:var(--text2)">฿</span>'
             +'<span style="font-size:12.5px;font-weight:800;color:var(--green);white-space:nowrap;margin-left:auto">= '+_sum.toLocaleString()+' ฿</span>'
             +(ro?'':'<button type="button" onclick="event.stopPropagation();ofCtnUsePay(\''+t.id+'\','+_ctnLoaded+')" title="ใส่เป็นค่าทัวร์ / use as the tour pay" style="flex-shrink:0;font-size:10px;padding:3px 7px;border:none;background:#1d4ed8;color:#fff;border-radius:var(--rs);cursor:pointer;font-weight:700">→ ค่าทัวร์</button>')
@@ -18594,17 +18597,102 @@ function tourPayProposal(t){
   }catch(e){ return 0; }
 }
 // Per-carton pay (the usual way when a tour is not paid per kilometre): how many
-// cartons actually went out × what this driver gets for one. 350 ฿ is the house
-// rate, 400 ฿ in the south — both only a starting value, the office types over it.
+// cartons actually went out × what this driver gets for one. 350 ฿ everywhere —
+// the south had 400 until 22.12.2026, when the office (Bobby) lowered it to 350
+// and pays the far south through the remote-area surcharge instead (+100 ฿ a
+// carton, Yala · Pattani · Narathiwat, see tourRmtSync). Only a starting value:
+// the office types over it.
+var TOUR_CTN_RATE=350;
 function tourCtnRate(t){
   var r=parseFloat(t&&t.ctnRate);
   if(r>0) return r;
-  var south=0, n=0;
-  ((t&&t.orders)||[]).forEach(function(id){
-    var o=(orders||[]).find(function(x){return x.id===id;}); if(!o) return;
-    n++; if((o.zone||'')==='Southern') south++;
+  return TOUR_CTN_RATE;
+}
+// ══════════════════════════════════════════════════════════════════════
+//  REMOTE-AREA SURCHARGE · ค่าส่งพื้นที่ห่างไกล   (Bobby, 22.12.2026)
+//  A stop in Yala, Pattani or Narathiwat pays the driver +100 ฿ per carton on
+//  top of the carton rate. Not on a km tour (the kilometres already pay the
+//  distance) and not on Lalamove (fixed fare).
+//  It is an ordinary + line in t.adj, so the order window, the driver's app, the
+//  settlement sheet and the payroll show it with its reason — there is no second
+//  calculation anywhere. The line keeps itself in step with the order (cartons
+//  are only known after packing) until the office touches it: any edit turns it
+//  into a normal hand-written line, ✕ switches the automatic off for that order
+//  on this tour (t.rmtOff, a list of order ids — never keys, "#123" is illegal).
+//  Lines the office had already typed by hand ("ค่าส่งพื้นที่ห่างไกล") count as
+//  done, so nothing is ever paid twice.
+// ══════════════════════════════════════════════════════════════════════
+var KP_REMOTE_PROV=['ยะลา','ปัตตานี','นราธิวาส'], KP_REMOTE_PER_CTN=100;
+function kpOrderIsRemote(o){
+  if(!o) return false;
+  var pv=String(o.province||'').trim(), p='';
+  try{ p = pv ? kpCanonProvince(pv) : kpExtractProvince(String(o.address||'')); }catch(e){}
+  if(KP_REMOTE_PROV.indexOf(p)>=0) return true;
+  // A typed province that is not the bare name: "จ.ปัตตานี 94110", "Pattani".
+  return /ยะลา|ปัตตานี|นราธิวาส|\byala\b|pattani|narathiwat/i.test(pv);
+}
+function tourRmtId(oid){ return 'rmt_'+String(oid).replace(/[^A-Za-z0-9_-]/g,'_'); }
+function tourRmtNote(ctn){ return 'ค่าส่งพื้นที่ห่างไกล · '+ctn+' CTN × '+KP_REMOTE_PER_CTN+' ฿'; }
+// Brings the automatic lines of ONE tour in line with its orders. Returns true
+// when it changed something; the caller writes once for all tours.
+// Frozen once the truck is back: the money is being counted then, and a line
+// that moves under the settlement sheet is worse than one that is missing.
+function tourRmtSync(t, byId){
+  if(!t || !t.id || t.backAt) return false;
+  var arr=tourAdjArr(t), changed=false, log=[];
+  var off={}; (Array.isArray(t.rmtOff)?t.rmtOff:(t.rmtOff?Object.keys(t.rmtOff).map(function(k){return t.rmtOff[k];}):[]))
+    .forEach(function(id){ off[String(id)]=1; });
+  var apply=!t.kmMode && !ofIsLala(t);
+  var want={};          // order id → amount; null = order not loaded here, leave it alone
+  if(apply) (t.orders||[]).forEach(function(id){
+    id=String(id);
+    if(off[id] || tourEffStatus(t,id)==='cancelled') return;
+    var o=byId ? byId[id] : (orders||[]).find(function(x){ return String(x.id)===id; });
+    if(!o){ want[id]=null; return; }
+    if(!kpOrderIsRemote(o)) return;
+    var c=parseInt(o.ctn)||0; if(c<=0) return;
+    var byHand=arr.some(function(e){ return String(e.oid)===id && !e.auto && (e.rmt || /ห่างไกล/.test(String(e.note||''))); });
+    if(byHand) return;
+    want[id]=c;
   });
-  return (n && south*2>=n) ? 400 : 350;
+  var out=[], seen={};
+  arr.forEach(function(e){
+    if(!e.auto){ out.push(e); return; }
+    var id=String(e.oid);
+    if(!want.hasOwnProperty(id)){ changed=true; log.push('− '+id+' '+tourAdjFmt(tourAdjVal(e))); return; }
+    seen[id]=1;
+    if(want[id]===null){ out.push(e); return; }
+    var amt=want[id]*KP_REMOTE_PER_CTN, note=tourRmtNote(want[id]);
+    if(Math.abs(parseFloat(e.amt)||0)!==amt || tourAdjSign(e)!==1 || e.note!==note){
+      log.push(id+' '+tourAdjFmt(tourAdjVal(e))+' → '+tourAdjFmt(amt));
+      e.amt=amt; e.sign=1; e.note=note; changed=true;
+    }
+    out.push(e);
+  });
+  Object.keys(want).forEach(function(id){
+    if(seen[id] || want[id]===null) return;
+    var amt=want[id]*KP_REMOTE_PER_CTN;
+    out.push({ id:tourRmtId(id), oid:id, sign:1, amt:amt, note:tourRmtNote(want[id]),
+               by:'🤖 auto', ts:Date.now(), auto:1, rmt:1 });
+    log.push('+ '+id+' '+tourAdjFmt(amt));
+    changed=true;
+  });
+  if(!changed) return false;
+  t.adj=out;
+  try{ auditTour('adjust','🚚 '+(t.driverName||''), '🤖 ค่าส่งพื้นที่ห่างไกล อัตโนมัติ / remote-area surcharge (auto) · '+log.join(' · ')); }catch(e){}
+  // The payout registry carries the net amount that is actually handed over.
+  try{ if(tidOk(t.tid)) tourRegUpsert(t); }catch(e){}
+  return true;
+}
+function tourRmtSyncAll(){
+  if(window.ofReadOnly || !(orders&&orders.length)) return false;
+  var any=false, byId={};
+  // Runs on every render of the tour view: one lookup table instead of a search
+  // through all orders for every stop of every tour.
+  orders.forEach(function(o){ if(o && o.id!=null) byId[String(o.id)]=o; });
+  (activeTours||[]).forEach(function(t){ try{ if(tourRmtSync(t, byId)) any=true; }catch(e){} });
+  if(any){ try{ oimAdjRefresh(); }catch(e){} }   // an open order window shows the new line at once
+  return any;
 }
 function tourCtnCount(t, fallback){
   var c=parseFloat(t&&t.ctnCount);
@@ -19119,9 +19207,9 @@ function ofCtnUsePay(tourId, fallbackCtn){
   var cnt=tourCtnCount(t,fallbackCtn), rate=tourCtnRate(t);
   var amt=Math.round(cnt*rate);
   if(!amt){ alert('ใส่จำนวน CTN ก่อน / enter the carton count first'); return; }
-  // Pin the RATE the moment it turns into money: it was a live guess (400 in the
-  // south, else 350) recomputed on every render, so adding one order to a running
-  // tour could move it by 50 ฿ a carton with nobody touching the field. The COUNT
+  // Pin the RATE the moment it turns into money: it is a live default recomputed on
+  // every render (it used to depend on how many stops were in the south), so a later
+  // change of the default must not move a tour that already has its pay. The COUNT
   // stays derived — pinning it would freeze the proposal at whatever was loaded at
   // the time, and the button could never offer the real figure again.
   t.ctnRate=rate;
@@ -19162,6 +19250,7 @@ function ofTourAdjSign(tourId, adjId){
   var h=_tourAdjFind(tourId, adjId); if(!h) return;
   var s=tourAdjSign(h.e), was=tourAdjVal(h.e);
   h.e.sign = (s===0) ? -1 : (s===-1 ? 1 : 0);
+  delete h.e.auto;   // touched by hand → no longer kept in step automatically
   h.e.by=ofWho(); h.e.ts=Date.now();
   _tourAdjSave(h.t);
   // Flipping the sign on a filled-in line moves real money — that belongs on the
@@ -19178,6 +19267,7 @@ function ofTourAdjKind(tourId, adjId){
   var h=_tourAdjFind(tourId, adjId); if(!h) return;
   var was=tourAdjIsCost(h.e);
   if(was) delete h.e.kind; else h.e.kind='cost';
+  delete h.e.auto;
   h.e.by=ofWho(); h.e.ts=Date.now();
   _tourAdjSave(h.t);
   try{ auditTour('adjust','🚚 '+(h.t.driverName||''),
@@ -19201,7 +19291,7 @@ function ofTourAdjBag(tourId, adjId){
 function ofTourAdjNote(tourId, adjId, val){
   if(window.ofReadOnly) return;
   var h=_tourAdjFind(tourId, adjId); if(!h) return;
-  h.e.note=String(val||'').slice(0,300); h.e.by=ofWho(); h.e.ts=Date.now();
+  h.e.note=String(val||'').slice(0,300); delete h.e.auto; h.e.by=ofWho(); h.e.ts=Date.now();
   // NO re-render here: this fires on blur, i.e. exactly when the finger is already
   // on its way to the − / + / amount / ✕ next to it. Rebuilding the list under that
   // tap swallows it, and the office has to aim twice for every line.
@@ -19211,7 +19301,7 @@ function ofTourAdjAmt(tourId, adjId, val){
   if(window.ofReadOnly) return;
   var h=_tourAdjFind(tourId, adjId); if(!h) return;
   var was=Math.abs(parseFloat(h.e.amt)||0);
-  h.e.amt=Math.abs(parseFloat(val)||0); h.e.by=ofWho(); h.e.ts=Date.now();
+  h.e.amt=Math.abs(parseFloat(val)||0); delete h.e.auto; h.e.by=ofWho(); h.e.ts=Date.now();
   _tourAdjSave(h.t);
   // Money changing hands goes on the record — same as every other amount in the app.
   // A line still on 0 prints its raw amount, never a misleading "0 ฿".
@@ -19227,8 +19317,14 @@ function ofTourAdjDel(tourId, adjId){
   if(window.ofReadOnly) return;
   var h=_tourAdjFind(tourId, adjId); if(!h) return;
   var v=tourAdjVal(h.e);
-  if(!confirm('ลบรายการนี้? / delete this adjustment?\n'+(h.e.oid||'')+' · '+(h.e.note||'—')+' · '+tourAdjFmt(v))) return;
+  if(!confirm('ลบรายการนี้? / delete this adjustment?\n'+(h.e.oid||'')+' · '+(h.e.note||'—')+' · '+tourAdjFmt(v)
+    +(h.e.rmt?'\n\n🤖 ออเดอร์นี้จะไม่เพิ่มค่าพื้นที่ห่างไกลอัตโนมัติอีกในทัวร์นี้ / the remote-area surcharge will not be added automatically again for this order on this tour':''))) return;
   h.t.adj=tourAdjArr(h.t).filter(function(y){ return y.id!==adjId; });
+  if(h.e.rmt && h.e.oid){
+    var _off=Array.isArray(h.t.rmtOff)?h.t.rmtOff.slice():[];
+    if(_off.indexOf(String(h.e.oid))<0) _off.push(String(h.e.oid));
+    h.t.rmtOff=_off;
+  }
   _tourAdjSave(h.t);
   try{ auditTour('adjust','🚚 '+(h.t.driverName||''), '🗑 ลบรายการปรับ / adjustment removed · '+(h.e.oid||'')+' · '+tourAdjFmt(v)+(h.e.note?' · '+h.e.note:'')); }catch(e){}
 }
@@ -19261,7 +19357,7 @@ function tourAdjRowsInner(t, oid, ro){
     if(ro){
       return '<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:11.5px">'
         +'<span style="font-weight:800;color:'+m.c+';white-space:nowrap">'+m.t+'</span>'
-        +'<span style="flex:1;min-width:0;color:var(--text)">'+(isC?'⛽ ':(isB&&s===-1?'💵 ':''))+esc(e.note||'—')+'</span>'
+        +'<span style="flex:1;min-width:0;color:var(--text)">'+(e.auto?'🤖 ':'')+(isC?'⛽ ':(isB&&s===-1?'💵 ':''))+esc(e.note||'—')+'</span>'
         +'<span style="font-weight:800;color:'+m.c+';white-space:nowrap">'+tourAdjFmt(tourAdjVal(e))+'</span>'
         +'</div>';
     }
@@ -19277,6 +19373,7 @@ function tourAdjRowsInner(t, oid, ro){
         +' title="'+(isB?'หยิบจากถุงเงินสดทัวร์แล้ว — ปิดยอดจะหักออกจากเงินสดที่เก็บได้ / he already took this out of the tour cash bag, so the settlement counts the bag as lighter'
                         :'แตะถ้าเงินนี้ถูกหยิบออกจากถุงเงินสดทัวร์แล้ว / tap if he took this out of the tour cash bag')+'"'
         +' style="flex-shrink:0;width:30px;height:29px;padding:0;border:1px solid '+(isB?'#fcd34d':'var(--border)')+';background:'+(isB?'#fef3c7':'var(--bg2)')+';border-radius:var(--rs);font-size:13px;cursor:pointer;line-height:1'+(isB?'':';filter:grayscale(1);opacity:.55')+'">💵</button>':'')
+      +(e.auto?'<span title="เพิ่มอัตโนมัติ: ยะลา ปัตตานี นราธิวาส +'+KP_REMOTE_PER_CTN+' ฿/CTN — ปรับตามจำนวน CTN เอง ถ้าแก้ไขจะไม่ปรับอัตโนมัติอีก / added automatically for the far south, follows the carton count until you edit it" style="flex-shrink:0;font-size:13px;line-height:1">🤖</span>':'')
       +'<input type="text" value="'+esc(e.note)+'" placeholder="เหตุผล / reason — e.g. เสียหายจากการขนส่ง, ค่าเรือ"'
         +' onchange="ofTourAdjNote(\''+tidJs+'\',\''+aid+'\',this.value)" title="'+esc(who)+'"'
         +' style="flex:1 1 90px;min-width:0;padding:5px 7px;border:1px solid var(--border);border-radius:var(--rs);background:var(--bg);color:var(--text);font-size:11.5px">'
@@ -20666,6 +20763,10 @@ function rmFromTour(btn) { var tourId=btn.getAttribute("data-tid"), orderId=btn.
   // for a stop he no longer has — it would be invisible (no row to show it on) and
   // still count. Ask, because the office may have meant to keep the deduction.
   try{
+    // The automatic remote line belongs to the stop, not to anybody's decision —
+    // it goes with the order, no question asked.
+    if(tourAdjOf(t, orderId).some(function(e){ return e.auto; }))
+      t.adj=tourAdjArr(t).filter(function(e){ return !(e.auto && String(e.oid)===String(orderId)); });
     var _adj=tourAdjOf(t, orderId);
     if(_adj.length){
       var _sum=_adj.reduce(function(a,e){ return a+tourAdjVal(e); },0);
