@@ -25,6 +25,7 @@
  * REQUEST  (POST, text/plain JSON body)
  *   { "action":"ctocr", "sheet":"<data-url or bare base64 JPEG>", "slip":"<optional>" }
  *   { "action":"slipread", "slip":"<data-url or bare base64 JPEG>" }  ← ONE slip → amount
+ *   { "action":"ask", "token":"<Firebase ID token>", "system":"...", "tools":[...], "messages":[...] }  ← AI helper, one step
  *   { "text":"...", "target":"th"|"my"|"en" }                      ← chat translate
  *
  * RESPONSE
@@ -56,7 +57,8 @@ function _kpHandle(e) {
     if (p.action === 'ctocr')    return _json(_ctOcr(p));
     if (p.action === 'slipread') return _json(_slipRead(p));
     if (p.action === 'say')      return _json(_sayTh(p));
-    if (p.action === 'ping')  return _json({ ok: true, ctocr: true, slipread: true, say: true });
+    if (p.action === 'ask')      return _json(_ask(p));
+    if (p.action === 'ping')  return _json({ ok: true, ctocr: true, slipread: true, say: true, ask: 1 });
     return _json(_translate(p));
   } catch (err) {
     return _json({ error: String(err) });
@@ -322,6 +324,132 @@ function _translate(p) {
   var body = JSON.parse(res.getContentText() || '{}');
   if (code !== 200) return { error: 'api ' + code + ': ' + ((body.error && body.error.message) || '') };
   return { text: _joinText(body) };
+}
+
+// ── AI HELPER ("Question" in the report window) ────────────────────────────
+// One step of the conversation. The app holds the instructions, looks things up
+// itself (read only, only what the person may see) and calls again with the result.
+// This script only: checks that the caller is signed in to the KP app, fixes the
+// model, and stops at the monthly budget. No KP data is read or stored here.
+var KP_ASK_DB     = 'https://kp-wallpanel-default-rtdb.asia-southeast1.firebasedatabase.app';
+// US$ per million tokens (in, out, cache read) and what a prompt above 100,000 tokens costs more.
+// The model is chosen here (Script property ASK_MODEL, else the first one), never by the caller.
+var KP_ASK_MODELS = { 'claude-haiku-5-5': [0.10, 0.50, 0.01, 5], 'claude-sonnet-5-6': [2, 10, 0.10, 1] };
+var KP_ASK_MONTH  = 20;                     // US$ per month, then the helper pauses
+var KP_ASK_DAY    = 1500;                   // calls per day, everybody together (a question needs 1 to 6)
+var KP_ASK_DEV    = 300;                    // calls per device in 6 hours
+var KP_ASK_OUT    = 4000;                   // tokens per answer
+var KP_ASK_CHARS  = 240000;                 // text of one call, instructions included
+var KP_ASK_PICS   = 1200000;                // pictures of one call, base64
+
+function _ask(p) {
+  var uid = _askUser(p.token);
+  if (!uid) return { error: 'login' };
+  var msgs = _askClean(p.messages), tools = _askTools(p.tools), system = String(p.system || '');
+  if (!msgs) return { error: 'messages' };
+  var props = PropertiesService.getScriptProperties(), model = props.getProperty('ASK_MODEL') === 'claude-sonnet-5-6' ? 'claude-sonnet-5-6' : 'claude-haiku-5-5', price = KP_ASK_MODELS[model];
+  var body = { model: model, max_tokens: KP_ASK_OUT, output_config: { effort: p.effort === 'low' || p.effort === 'high' ? p.effort : 'medium' },
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages: msgs.list, cache_control: { type: 'ephemeral' } };
+  if (tools.length) body.tools = tools;
+  var chars = system.length + JSON.stringify(tools).length + msgs.chars;
+  if (chars > KP_ASK_CHARS || msgs.pics > KP_ASK_PICS) return { error: 'too long' };
+
+  var key = props.getProperty('ANTHROPIC_API_KEY');
+  if (!key) return { error: 'ANTHROPIC_API_KEY not set' };
+  // Booked before the call at the highest price it can have, corrected afterwards. So calls
+  // at the same moment cannot pass the limit together, and a call that breaks off stays counted.
+  var tok = chars + msgs.n * 3000, most = (1.25 * tok * price[0] + KP_ASK_OUT * price[1]) * (tok > 100000 ? price[3] : 1) / 1e6;
+  var ok = _askBook(uid, most, 1);
+  if (ok !== true) return { error: ok };
+
+  var res, code, raw = JSON.stringify(body);
+  for (var i = 0; i < 2; i++) {
+    res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json',
+      muteHttpExceptions: true, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, payload: raw });
+    code = res.getResponseCode();
+    if (code !== 429 && code < 500) break;
+    if (!i) Utilities.sleep(1500);
+  }
+  var out = {}; try { out = JSON.parse(res.getContentText() || '{}'); } catch (e) {}
+  if (code !== 200) { if (code < 500) _askBook(uid, -most, 0); return { error: 'api ' + code + ': ' + ((out.error && out.error.message) || '') }; }
+  var u = out.usage || {}, cw = u.cache_creation_input_tokens || 0, cr = u.cache_read_input_tokens || 0, inp = u.input_tokens || 0;
+  var usd = ((inp + 1.25 * cw) * price[0] + cr * price[2] + (u.output_tokens || 0) * price[1]) * (inp + cw + cr > 100000 ? price[3] : 1) / 1e6;
+  _askBook(uid, usd - most, 0);
+  return { content: out.content, stop: out.stop_reason, usd: usd, usage: u };
+}
+
+// Only what the app itself sends: text, its own pictures, look-ups and their results.
+// No addresses to fetch, no tools that run at Anthropic and cost extra.
+function _askClean(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 60) return null;
+  var o = { list: [], chars: 0, pics: 0, n: 0 };
+  for (var i = 0; i < list.length; i++) {
+    var m = list[i] || {}, c = [], parts = Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }];
+    if (m.role !== 'user' && m.role !== 'assistant') return null;
+    for (var k = 0; k < parts.length; k++) {
+      var b = parts[k] || {}, x = null;
+      if (b.type === 'text' && b.text) x = { type: 'text', text: String(b.text) };
+      else if (b.type === 'tool_use') x = { type: 'tool_use', id: String(b.id), name: String(b.name), input: b.input || {} };
+      else if (b.type === 'tool_result') { x = { type: 'tool_result', tool_use_id: String(b.tool_use_id), content: String(b.content || '') }; if (b.is_error) x.is_error = true; }
+      else if (b.type === 'thinking') x = { type: 'thinking', thinking: String(b.thinking || ''), signature: String(b.signature || '') };
+      else if (b.type === 'redacted_thinking') x = { type: 'redacted_thinking', data: String(b.data || '') };
+      else if (b.type === 'image' && b.source && b.source.type === 'base64' && /^image\/(jpeg|png)$/.test(b.source.media_type)) {
+        x = { type: 'image', source: { type: 'base64', media_type: b.source.media_type, data: String(b.source.data || '') } };
+        o.pics += x.source.data.length; o.n++; c.push(x); continue;
+      }
+      if (!x) return null;
+      o.chars += JSON.stringify(x).length; c.push(x);
+    }
+    if (!c.length) return null;
+    o.list.push({ role: m.role, content: c });
+  }
+  return o.n > 6 ? null : o;
+}
+function _askTools(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 20).map(function (t) {
+    return { name: String(t.name || ''), description: String(t.description || ''), input_schema: { type: 'object', properties: (t.input_schema && t.input_schema.properties) || {}, required: (t.input_schema && t.input_schema.required) || [] } };
+  });
+}
+
+// Reading a v2 path needs a KP sign-in (partner accounts are refused by the database
+// rules), so the database itself tells us whether the token is real and still valid.
+// Returns the user id, or '' when it is not ours.
+function _askUser(token) {
+  token = String(token || '');
+  if (token.length < 100 || token.length > 4000 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return '';
+  var c = CacheService.getScriptCache(), k = 'tok' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token));
+  var uid = c.get(k);
+  if (uid) return uid;
+  var r = UrlFetchApp.fetch(KP_ASK_DB + '/v2/aiPing.json?auth=' + token, { muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) return '';
+  var seg = token.split('.')[1]; while (seg.length % 4) seg += '=';
+  try { uid = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(seg)).getDataAsString()).user_id || ''; } catch (e) { uid = ''; }
+  if (uid) c.put(k, uid, 600);
+  return uid;
+}
+
+// Books an amount (calls = 1: a new call, 0: only the correction of one). Not true = the limit of
+// the month, of the day or of this device is reached ('budget'), or the counter is not free ('counter busy'): no call then.
+function _askBook(uid, usd, calls) {
+  var now = new Date(), m = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM'), d = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM-dd'), h = 'q' + Math.floor(now.getTime() / 216e5);
+  if (!isFinite(usd)) return 'budget';
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(8000)) return 'counter busy';
+  try {
+    var props = PropertiesService.getScriptProperties(), c = CacheService.getScriptCache(), v = {};
+    try { v = JSON.parse(props.getProperty('ASK_USE') || '{}'); } catch (e) {}
+    if (v.m !== m) v = { m: m, usd: 0 };
+    if (typeof v.usd !== 'number' || !isFinite(v.usd)) v.usd = KP_ASK_MONTH;   // unreadable counter: closed, not open
+    if (v.d !== d) { v.d = d; v.n = 0; }
+    if (calls) {
+      var n = (parseInt(c.get(h + uid), 10) || 0) + 1;
+      if (v.usd + usd > KP_ASK_MONTH || v.n >= KP_ASK_DAY || n > KP_ASK_DEV) return 'budget';
+      c.put(h + uid, String(n), 21600); v.n++;
+    }
+    v.usd = Math.max(0, v.usd + usd);
+    props.setProperty('ASK_USE', JSON.stringify(v));
+    return true;
+  } finally { lock.releaseLock(); }
 }
 
 function _json(obj) {
