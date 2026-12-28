@@ -11729,7 +11729,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261228006;
+var KP_BUILD = 20261228007;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -23355,6 +23355,16 @@ var REP_SVG = {
   back:'<svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg>', x:'<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>'
 };
 var _rep = { open:false, view:'new', id:null, done:false, list:null, ref:null, uid:null, known:null, draft:null, tr:{}, pics:{}, ans:{}, busy:false, err:false, hint:'', bad:false };
+// Something new for André goes to his LINE as well (28.12.2026). Only the number of the report is
+// sent; the script apps-script/line-tell.gs reads the text itself and sends every step once.
+var KP_TELL_URL = 'https://script.google.com/macros/s/AKfycbwwTvvEfOT-QfzdF6Bj9mtnm85k-y1zFYE9oIeDBgh1N8_ylXAmtlbe3IJA_SnHJCV6/exec';
+var _repLink = (/[?&]rep=(-[\w-]{10,40})/.exec(location.search)||[])[1]||null;   // the link in that message
+function repTell(id,again){
+  if(!KP_TELL_URL || KP_TEST) return;
+  firebase.auth().currentUser.getIdToken().then(function(t){ return fetch(KP_TELL_URL,{ method:'POST', keepalive:true, body:JSON.stringify({ action:'tell', id:id, token:t }) }); })
+    .then(function(r){ return r.json(); }).then(function(j){ if(j.error) throw new Error(j.error); })
+    .catch(function(e){ console.warn('tell',e&&e.message); if(!again) setTimeout(repTell,20000,id,true); });
+}
 var REP_WAIT='No internet. Keep this page open, it will be sent. / ไม่มีเน็ต อย่าปิดหน้านี้ ระบบจะส่งให้เอง';
 function repDraft(){ return { type:'change', text:'', spot:null, pics:[] }; }
 function repEl(q){ return document.querySelector('#rep '+q); }
@@ -23384,6 +23394,7 @@ function repData(snap){
       try{ showInAppNotif(r.by===me.id?'Answer to your report / มีคำตอบเรื่องที่แจ้ง':'New report / มีเรื่องแจ้งใหม่', (r.by===me.id?'':(r.byName||'')+': ')+(r.text||'')); }catch(e){}
   });
   var fresh=!_rep.known; _rep.list=v; _rep.known=known; _rep.err=false; repBadge(); if(fresh) aiResume();
+  if(_repLink && me.boss){ var go=_repLink; _repLink=null; try{ history.replaceState(null,'',location.pathname); }catch(e){} if(v[go]){ repOpen(); repGo('one',go); return; } }
   if(!_rep.open) return;
   repTabs();
   if(_rep.view==='list') repDraw(); else if(_rep.view==='one'){ repThread(); repRead(); }
@@ -23485,6 +23496,7 @@ function repSend(){
   if(!me.boss && !ask) r.unBoss=true; if(d.spot) r.spot=d.spot; if(d.pics.length) r.pics=d.pics.length;
   up['reports/'+id]=r; d.pics.forEach(function(p,i){ up['reportPics/'+id+'/'+i]=p; });
   repSave(up,function(){
+    if(r.unBoss) repTell(id);
     if(_rep.draft!==d) return;   // somebody else, or logged in again meanwhile
     _rep.busy=false; _rep.draft=repDraft();
     if(ask){ if(_rep.open && _rep.view==='new') repGo('one',id); aiRun(id); return; }
@@ -23554,6 +23566,7 @@ function repPost(st){
   if(r.by===me.id) up[p+'unStaff']=null;
   _rep.busy=true; repHint('Sending… / กำลังส่ง'); repThread(); var ans=_rep.ans;
   repSave(up,function(){
+    if(up[p+'unBoss']) repTell(id);
     if(_rep.ans!==ans) return; _rep.busy=false;
     if((ans[id]||'').trim()===t) delete ans[id];
     if(ai) setTimeout(aiRun,0,id);
@@ -23845,13 +23858,13 @@ function aiSave(id,me,a){
   up[p+'aiAt']=null; up[p+'aiErr']=a.err||null; up[p+'aiWhy']=a.up||null; up[p+'usd']=Math.round(((+r.usd||0)+(a.usd||0))*1e5)/1e5;
   if(r.ai!=='up') up[p+'status']=pass||a.err?'new':'done';
   up[p+'last']=now; up[p+'lastBy']='ai'; if(pass) up[p+'unBoss']=true; up[p+'unStaff']=seen?null:true;
-  window.fbDB.ref('').update(up).catch(function(e){ console.warn('ai save',e&&e.message); });
+  window.fbDB.ref('').update(up).then(function(){ if(pass) repTell(id); },function(e){ console.warn('ai save',e&&e.message); });
 }
 // "That did not help": the question goes to André as it is.
 function aiUp(id){
   var me=repMe(), r=(_rep.list||{})[id], up={}, p='reports/'+id+'/'; if(!me||!r||_rep.busy) return;
   up[p+'ai']='up'; up[p+'status']='new'; up[p+'unBoss']=true; up[p+'last']=Date.now(); up[p+'lastBy']=me.id;
-  _rep.busy=true; repThread(); repSave(up,function(){ _rep.busy=false; repHint('André has your question now / ส่งคำถามให้ André แล้ว'); if(_rep.open&&_rep.id===id) repThread(); });
+  _rep.busy=true; repThread(); repSave(up,function(){ repTell(id); _rep.busy=false; repHint('André has your question now / ส่งคำถามให้ André แล้ว'); if(_rep.open&&_rep.id===id) repThread(); });
 }
 function aiAgain(id){ var p='reports/'+id+'/', up={}; up[p+'ai']='wait'; up[p+'aiErr']=null; up[p+'unBoss']=null; window.fbDB.ref('').update(up).catch(function(){}); aiRun(id); }
 

@@ -52,6 +52,7 @@ function doPost(e){
       if(b.token!==PARSE_TOKEN) return _parseOut({error:'unauthorized'});
       return _parseOut(aiParseCustomer(b.text||''));
     }
+    if(b && b.action==='tell') return tellOut(tellReport(b));   // new report → André's LINE (line-tell.gs)
     (b.events||[]).forEach(handleEvent);
   }catch(err){}
   return ContentService.createTextOutput('OK');
@@ -81,6 +82,7 @@ function handleEvent(ev){
   if(ev.type !== 'message' || !ev.message || ev.message.type !== 'text') return;
   var userId = ev.source && ev.source.userId;
   var text0 = (ev.message.text || '').trim();
+  if(tellLink(ev)) return;   // André connects his LINE account (line-tell.gs)
   if(/whoami|meine id|my ?id|ไอดี|user ?id/i.test(text0)){
     return reply(ev.replyToken, [textMsg('LINE userId / ไอดี:\n' + (userId || '(?)'))]);
   }
