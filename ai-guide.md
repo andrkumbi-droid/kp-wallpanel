@@ -161,7 +161,7 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 ## Report a problem or ask a question
 - Round button "แจ้ง" at the bottom right (Office, Management, Quotation); it opens "Report / แจ้งเรื่อง". Choose "Urgent, I can't work", "Something is broken", "Please change this" or "Question", write in Thai or English, add up to 3 pictures, "Send / ส่ง".
 - "Question" is answered at once by the AI helper. If that does not help, press "Send to André / ส่งให้ André". The other kinds go to André directly.
-- The answer appears in the same window under "My reports / เรื่องที่แจ้ง"; a red number on the button means something new.
+- The answer appears in the same window under "My reports / เรื่องที่แจ้ง"; a red number on the button and on that tab means something new. The window always opens on "New / แจ้งใหม่".
 - "No internet. Keep this page open": it is sent when the connection returns.
 
 ## Create a tour
