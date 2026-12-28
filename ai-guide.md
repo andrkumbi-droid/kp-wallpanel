@@ -191,7 +191,7 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 - At each stop the office can press **✓ Delivered**, or **🚚 At shipper** for carrier orders.
 
 ## Office note
-- Written when creating the tour (**📝 โน้ตออฟฟิศ / office note**) or on the tour card. The driver does not see it.
+- Written when creating the tour (**📝 โน้ตออฟฟิศ / office note**) or on the tour card. The driver app does not show it, but it stands on the settlement sheet (window and A4 print), which the driver signs. It stays with the tour after it is ended.
 - A note for the printed delivery sheet is a different field, per stop, in the tour detail.
 
 ## Wage, deductions and 3 %
