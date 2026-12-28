@@ -16,7 +16,7 @@
 ## Home
 - House icon tab. "TODAY / วันนี้" shows today's total and the paid part. Tap it for Sales (needs the Sales tick).
 - The tiles New, Packing, Ready and On Route open the Orders list with that filter. On Route means status "loaded".
-- Also here: unpaid orders, active tours, and Quick Actions (New Order, Tour Plan, Payment, Incoming).
+- Also here: unpaid orders, active tours, and Quick Actions (New Order, Tour Plan, Payment, Container).
 
 ## New Order
 1. Open "New Order". Choose "Zone / โซน", or type the province and the zone is picked automatically.
@@ -251,13 +251,14 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 - You type how many full panels were used; enter 0 if the pieces arrived already cut.
 - In an order, choose grade **C** and enter the length in cm. It is deducted only from the same code and length.
 
-## Incoming containers
-- Office tab **Incoming** is for viewing. Status: **Production**, **On the way** (loading date set), **In Thailand** (actual arrival set), **In Stock** (booked into warehouse).
+## Containers (tab Container, until December 2026 it was called Incoming)
+- Office tab **Container** is for viewing. Status: **Production**, **On the way** (loading date set), **In Thailand** (actual arrival set), **In Stock** (booked into warehouse).
+- **จำนวนตู้ต่อปี / Containers per year** at the top counts all containers: choose a year or **All**, then **Arrived** (day it reached our warehouse) or **Ordered** (day of the deposit). Below: how many per supplier and, under **By month**, which containers came in which month. Tap a container to jump to its card.
 - "Estimated arrival" is calculated from earlier containers, so it is an estimate.
 - There you can print the goods check sheet (**พิมพ์ใบตรวจ / print**) and enter the result (**กรอกผลตรวจ / enter**).
 - New view only: **🖨️ แผนตู้ / Container plan** at the top prints one A4 sheet with every container still coming (panels, total, status). **🖨️ โปสเตอร์ / poster** on a container prints its A4 poster (photo or colour sample, code, size, quantity, trims, boxes to count). Both are made from the current list at the moment of printing, so they are always up to date. To save a PDF, choose "Save as PDF" in the print window.
 - Every morning a program compares the supplier folders in Google Drive with this list and enters new containers, payment dates, loading, arrival in Thailand and changed product lists. The line **ตรวจ Drive แล้ว / Drive checked** (new view) shows when it last ran; tap it for the changes and for points somebody has to check. It never books goods into stock and never overwrites a date somebody typed in.
-- Adding, editing and booking in: **Management → Incoming**, **Add Container**. Booking in ("arrived") adds all listed products to Grade A, with the quantities of the list, not of the count. Missing or broken pieces must be corrected in the Stock tab afterwards.
+- Adding, editing and booking in: **Management → Container**, **Add Container**. Booking in ("arrived") adds all listed products to Grade A, with the quantities of the list, not of the count. Missing or broken pieces must be corrected in the Stock tab afterwards.
 - Before booking in, a warning lists missing papers (PI, deposit slip, balance slip, unpaid balance). OK opens the papers, Cancel continues and asks again.
 - "already booked into stock": somebody else did it. If it says some products are NOT in stock, tell the manager.
 
@@ -296,7 +297,7 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 - Switches:
   - **Is driver / เป็นคนขับ**: driver login and tour assignment
   - **Office login / ออฟฟิศ**, **Warehouse login / คลังสินค้า**
-  - **Logistics / ผู้ประสานงาน**: read-only, only Orders, Tour (active tours), Stock, Incoming, Lalamove
+  - **Logistics / ผู้ประสานงาน**: read-only, only Orders, Tour (active tours), Stock, Container, Lalamove
   - **Sales / Revenue access**: Sales tab and stock value print
   - **Delete orders / ลบออเดอร์**
   - **Payment tracking access**: Pay tab
