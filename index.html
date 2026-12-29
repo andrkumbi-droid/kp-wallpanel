@@ -5072,6 +5072,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
     <div id="pg-dayoff"></div>
     <div id="pg-body"></div>
     <div id="pg-grand"></div>
+    <div id="pg-hid"></div>
   </div></div>
   <!-- PAYROLL: who is off on one day -->
   <div class="modal-overlay" id="pg-off-modal"><div class="modal" id="pg-off-body"></div></div>
@@ -5095,6 +5096,9 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
       <div class="pgr-row"><label>💰 Monthly base <span style="font-weight:600;color:var(--text2)">(optional)</span><small>เงินเดือนประจำ (฿) — 0 = ไม่ใช้</small></label><input type="number" id="pgr-monthly" placeholder="0"></div>
       <div class="pgr-row"><label>💹 Commission ฿/panel <span style="font-weight:600;color:var(--text2)">(optional)</span><small>คอมมิชชั่นต่อแผ่นที่ขายได้ — 0 = ไม่ใช้</small></label><input type="number" id="pgr-comm" step="0.05" placeholder="0"></div>
       <div class="pgr-row"><label>🏪 POS commission ฿/panel <span style="font-weight:600;color:var(--text2)">(optional)</span><small>ค่าคอมหน้าร้าน — เฉพาะคนที่มีติ๊ก 🏪 ใน Staff · แผ่นที่ขายเองบนแท็บเล็ต · 0 = ไม่ใช้</small></label><input type="number" id="pgr-poscomm" step="0.05" placeholder="0"></div>
+      <!-- On/off in Payroll: only for people of this list, counted from the month that is open -->
+      <div class="pgr-row" id="pgr-show-row"><label>👁 แสดงในหน้า Payroll / Show in Payroll<small id="pgr-show-txt"></small></label>
+        <button type="button" id="pgr-show-btn" role="switch" onclick="pgRateShowToggle()" style="flex:0 0 108px;width:108px;min-height:40px;border-radius:var(--rs);border:1.5px solid;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit"></button></div>
       <!-- Only for people in the office-salary list: which of the two totals they land in -->
       <div class="pgr-row" id="pgr-grey-row" style="border-bottom:none;display:none"><label>🎨 สีของยอด / Colour<small>น้ำเงิน = รวมในยอดออฟฟิศ · เทา = นับแยก / blue counts in the office total, grey is counted separately</small></label>
         <button type="button" id="pgr-grey-btn" onclick="pgRateGreyToggle()" title="แตะเพื่อสลับ / tap to switch" style="width:44px;height:34px;border-radius:6px;border:1.5px solid var(--blue);background:var(--blue);cursor:pointer"></button></div>
@@ -11793,7 +11797,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261229002;
+var KP_BUILD = 20261230001;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -43206,7 +43210,7 @@ function _auditRenderNow() {
 // (Days(5) × 450 = 2,250 ฿).
 //
 // Where it lives in Firebase
-//   payRates/<staffId>                   {day,ot,cont1,cont2,contEach,absMult,monthly,absAmts}
+//   payRates/<staffId>                   {day,ot,cont1,cont2,contEach,absMult,monthly,absAmts,offMks}
 //   payRows/<staffId>/<rowId>            office-made extra rows (income or deduction)
 //   payGrid/<mk>/<staffId>/<row>/d<day>  the boxes — 'd' prefix so Firebase keeps
 //                                        an object and never turns it into an array
@@ -43331,7 +43335,7 @@ function payNames(mk){
   var ORD={Office:0,Warehouse:1,Driver:2,Other:3};
   function grp(role){ role=role||''; if(/office|boss|sales|manager/i.test(role))return 'Office'; return _kpRoleGroup(role); }
   var out=[];
-  try{ (staffList||[]).forEach(function(s){ if(!s.payrollOn || kpAwayIn(s,mk)) return; out.push({key:'staff:'+s.id, id:s.id, name:s.name||'—', group:grp(s.role)}); }); }catch(e){}
+  try{ (staffList||[]).forEach(function(s){ if(!s.payrollOn || kpAwayIn(s,mk) || (mk && pgHid(s.id,mk))) return; out.push({key:'staff:'+s.id, id:s.id, name:s.name||'—', group:grp(s.role)}); }); }catch(e){}
   out.sort(function(a,b){ return (ORD[a.group]-ORD[b.group]) || a.name.localeCompare(b.name); });
   return out;
 }
@@ -43459,6 +43463,24 @@ function pgAbsFix(sid, mk){
   return v>0?v:0;
 }
 function pgAbsDay(sid, mk){ var R=pgRate(sid); return pgAbsFix(sid,mk)||R.day*R.absMult; }
+// Somebody who left, or takes a break, is switched off in Payroll itself: offMks =
+// {'2026-11':1,'2027-02':0} — the last entry up to a month decides, so every month before
+// the switch keeps the person and the payslip.
+function pgOffMk(sid, mk){
+  var a=((payRates||{})[sid]||{}).offMks||{}, best='';
+  Object.keys(a).forEach(function(k){ if(/^\d{4}-\d{2}$/.test(k) && k<=mk && k>best) best=k; });
+  return best && a[best] ? best : '';
+}
+// Boxes, a one-off extra row, tour pay or other bookings of that month. With any of them the
+// person stays on the list although switched off: a switch must not hide money. Instalments
+// and rows without an end do not count, they would keep somebody who left for months.
+function pgHasOwn(sid, mk){
+  var g=((payGridData||{})[mk]||{})[sid]||{}, d=(payRowsDef||{})[sid]||{};
+  return Object.keys(g).some(function(rk){ return Object.keys(g[rk]||{}).length>0; })
+    || Object.keys(d).some(function(id){ var r=d[id]; return r && r.mode!=='daily' && parseInt(r.months)===1 && parseFloat(r.amount) && pgRowActive(r,mk); })
+    || pgExtras(sid,mk).length>0 || pgTourEntries(sid,mk).length>0;
+}
+function pgHid(sid, mk){ return !!pgOffMk(sid,mk) && !pgHasOwn(sid,mk); }
 /* Panels the commission of a month is paid on. NOT the calendar month, and NOT
    the Sales tab's "Total Panels": the accountant closes the payroll one day
    before the month ends, so a month's own last day can never be in its own
@@ -43821,6 +43843,7 @@ function pgRender(){
   try{ pgPosPillUpdate(); }catch(e){}    // 🏪 POS pill in the header follows the month
   try{ pgOffRender(); }catch(e){}        // days-off calendar sits above the grid
   try{ finPayRender(true); }catch(e){}   // office salaries in the Finance tab share this data
+  pgHidRender();
   var st=pgStaff();
   if(!st.length){
     host.innerHTML='<div class="empty" style="padding:20px;font-size:13px;line-height:1.6">No employee is in the payroll yet.<br>ยังไม่มีพนักงานในระบบเงินเดือน'
@@ -43833,6 +43856,18 @@ function pgRender(){
   st.forEach(function(s){ pgRenderEmp(s.id); });
   pgRenderTotal();
   _back();
+}
+// Who is switched off in the month on screen — a tap opens the same window to switch back on.
+function pgHidRender(){
+  var el=document.getElementById('pg-hid'); if(!el) return;
+  var mk=pgMonth();
+  var l=(staffList||[]).filter(function(s){ return s && s.payrollOn && !kpAwayIn(s,mk) && pgHid(s.id,mk); });
+  el.innerHTML=!l.length?'':'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:12px;color:var(--text2)">'
+    +'<span style="font-weight:700">ปิดไว้ / Switched off</span>'
+    +l.map(function(s){
+      return '<button type="button" class="pg-xbtn" style="min-height:40px;padding:0 14px;font-size:12.5px" onclick="pgRateOpen(\''+s.id+'\')" title="แตะเพื่อเปิดกลับ / tap to switch back on">'
+        +_esc(s.name||'—')+' · '+pgOffMk(s.id,mk).split('-').reverse().join('/')+'</button>';
+    }).join('')+'</div>';
 }
 /* ── POS sales of the month — the pill in the payroll header + per-seller modal.
    Same commission window as the comm/poscomm rows. */
@@ -44501,6 +44536,8 @@ function pgRateOpen(sid){
   set('pgr-ce',R.contEach); set('pgr-absmult',R.absMult); set('pgr-monthly',R.monthly);
   _pgRateMk=pgMonth(); set('pgr-absfix',pgAbsFix(sid,_pgRateMk));
   document.getElementById('pgr-absfix-mk').textContent=_pgRateMk.split('-').reverse().join('/');
+  document.getElementById('pgr-show-row').style.display = st.payrollOn ? '' : 'none';
+  _pgRateOff=!!pgOffMk(sid,_pgRateMk); pgRateShowPaint();
   set('pgr-comm',R.comm);
   set('pgr-poscomm',R.posComm);
   // The colour square belongs to the office-salary list, so it only shows for
@@ -44512,7 +44549,18 @@ function pgRateOpen(sid){
   document.getElementById('pgrate-modal').classList.add('open');
 }
 function pgRateClose(){ document.getElementById('pgrate-modal').classList.remove('open'); _pgRateSid=''; }
-var _pgRateGrey=false, _pgRateMk='';
+var _pgRateGrey=false, _pgRateMk='', _pgRateOff=false;
+function pgRateShowPaint(){
+  var b=document.getElementById('pgr-show-btn'), on=!_pgRateOff, th=function(k){ return k.split('-').reverse().join('/'); },
+      m=th(_pgRateMk), f=th(pgOffMk(_pgRateSid,_pgRateMk)||_pgRateMk);
+  b.textContent=on?'เปิด / ON':'ปิด / OFF';
+  b.setAttribute('aria-checked',on?'true':'false');
+  b.style.background=on?'var(--green)':'var(--bg2)'; b.style.borderColor=on?'var(--green)':'var(--border)'; b.style.color=on?'#fff':'var(--text)';
+  document.getElementById('pgr-show-txt').textContent = on ? 'ปิดเมื่อพนักงานออก / switch off when somebody leaves'
+    : pgHasOwn(_pgRateSid,_pgRateMk) ? m+' มีรายการอยู่แล้ว จึงยังแสดงในเดือนนี้ / has entries, so it still shows this month'
+    : 'ซ่อนตั้งแต่ '+f+' เดือนก่อนหน้ายังอยู่ / hidden from '+f+', earlier months stay';
+}
+function pgRateShowToggle(){ _pgRateOff=!_pgRateOff; pgRateShowPaint(); }
 function pgRateGreyPaint(){
   var b=document.getElementById('pgr-grey-btn'); if(!b) return;
   var col=_pgRateGrey?'var(--text3)':'var(--blue)';
@@ -44529,8 +44577,11 @@ function pgRateSave(){
           comm:num('pgr-comm'), posComm:num('pgr-poscomm') };
   var fix=Math.max(0,num('pgr-absfix')), fixWas=pgAbsFix(sid,_pgRateMk), amts=((payRates||{})[sid]||{}).absAmts;
   if(amts || fix!==fixWas){ r.absAmts=Object.assign({},amts); if(fix!==fixWas) r.absAmts[_pgRateMk]=fix; }
+  var offs=((payRates||{})[sid]||{}).offMks, offNew=_pgRateOff!==!!pgOffMk(sid,_pgRateMk);
+  if(offs || offNew){ r.offMks=Object.assign({},offs); if(offNew) r.offMks[_pgRateMk]=_pgRateOff?1:0; }
   payRates[sid]=r;
   if(window.fbDB) window.fbDB.ref('payRates/'+sid).set(r);
+  if(offNew && _pgRateOff) pgOffClean(sid);
   // Only what actually moved goes into the audit log — a rate change silently
   // rewrites the whole month, so it has to be readable at a glance later.
   var LB={day:'💵 Daily wage', ot:'⏱ OT ฿/h', cont1:'📦 Container 1', cont2:'📦 Container 2',
@@ -44539,6 +44590,7 @@ function pgRateSave(){
   var diff=Object.keys(LB).filter(function(k){ return was[k]!==r[k]; })
     .map(function(k){ return LB[k]+' '+pgN(was[k])+' → '+pgN(r[k]); });
   if(fix!==fixWas) diff.push('🚫 Absent day, fixed ฿ (from '+_pgRateMk+') '+pgN(fixWas)+' → '+pgN(fix));
+  if(offNew) diff.push('👁 Show in Payroll (from '+_pgRateMk+') '+(_pgRateOff?'ON → OFF':'OFF → ON'));
   if(diff.length){
     try{ auditAdd({ type:'payroll', area:'payroll', orderId:'💰 '+pgStaffName(sid),
       detail:'⚙️ Rates · '+diff.join(' · '), by:pgWho() }); }catch(e){}
@@ -44553,8 +44605,21 @@ function pgRateSave(){
         detail:'🎨 '+(_pgRateGrey?'เทา — นับแยก / grey, counted separately':'น้ำเงิน — รวมในยอดออฟฟิศ / blue, in the office total'), by:pgWho() });
     }
   }catch(e){}
-  pgRateClose(); pgRenderEmp(sid); pgRenderTotal();
+  pgRateClose();
+  if(offNew && _pgTabOpen()) pgRender();
+  else { pgRenderEmp(sid); pgRenderTotal(); }
   try{ finPayRender(); }catch(e){}
+}
+// A monthly salary is mirrored into payLog as soon as the month is opened. In the months the
+// person is off now, that line would go on counting as a cost, so it goes. People of the
+// office-salary list keep theirs: that list still shows them.
+function pgOffClean(sid){
+  if(!window.fbDB || !_pgMirrorOn) return;
+  if(((staffList||[]).find(function(x){return x.id===sid;})||{}).finPayrollOn) return;
+  (payLog||[]).slice().forEach(function(e){
+    var m=String(e&&e.id||'').match(/^pgf?-(\d{4}-\d{2})-(.+)-pgx?_/);
+    if(m && m[2]===sid && pgHid(sid,m[1])) window.fbDB.ref('payLog/'+e.id).remove();
+  });
 }
 
 // ── extra income / deduction row modal ───────────────────────────────
