@@ -274,7 +274,7 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 
 ## Finance, Payroll, Food, Profit
 - **💼 Finance:** payments outside Bills and Payroll, such as container, tax and installments, plus office salary.
-- **Payroll:** mark present or off per day, tap a name for rates, print payslips. Blinking means not filled yet. A person appears only with **In payroll** ticked in Management.
+- **Payroll:** mark present or off per day, tap a name for rates, print payslips. An absent day costs day wage × factor; for people on a monthly salary enter **🚫 Absent day, fixed ฿** in the rates window instead. It counts from the month that is open in Payroll, earlier months stay as they are. Blinking means not filled yet. A person appears only with **In payroll** ticked in Management.
 - **🍜 Food:** **➕ Add / เพิ่มรายการ**, then **Save / บันทึก**. It lands in Bills. Only the person who booked an entry, or the office, can change or delete it.
 - **💎 Profit:** owner view of profit and product costs. Not needed for daily work.
 

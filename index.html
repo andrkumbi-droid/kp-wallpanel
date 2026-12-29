@@ -5091,6 +5091,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
       <div class="pgr-row"><label>📦 Container · 2<small>ลงตู้ 2 ตู้ (฿ รวม)</small></label><input type="number" id="pgr-c2" placeholder="700"></div>
       <div class="pgr-row"><label>📦 Each further container<small>ตู้ถัดไป (฿ ต่อตู้)</small></label><input type="number" id="pgr-ce" placeholder="400"></div>
       <div class="pgr-row"><label>🚫 Unexcused absent day<small>ขาดงาน = × ค่าแรงต่อวัน</small></label><input type="number" id="pgr-absmult" step="0.5" placeholder="2"></div>
+      <div class="pgr-row"><label>🚫 Absent day, fixed ฿ <span style="font-weight:600;color:var(--text2)">(optional)</span><small>ขาดงาน หักคงที่วันละ (฿) แทนช่องบน — 0 = ไม่ใช้</small><small>เริ่มเดือน / counts from <span id="pgr-absfix-mk"></span></small></label><input type="number" id="pgr-absfix" min="0" placeholder="0"></div>
       <div class="pgr-row"><label>💰 Monthly base <span style="font-weight:600;color:var(--text2)">(optional)</span><small>เงินเดือนประจำ (฿) — 0 = ไม่ใช้</small></label><input type="number" id="pgr-monthly" placeholder="0"></div>
       <div class="pgr-row"><label>💹 Commission ฿/panel <span style="font-weight:600;color:var(--text2)">(optional)</span><small>คอมมิชชั่นต่อแผ่นที่ขายได้ — 0 = ไม่ใช้</small></label><input type="number" id="pgr-comm" step="0.05" placeholder="0"></div>
       <div class="pgr-row"><label>🏪 POS commission ฿/panel <span style="font-weight:600;color:var(--text2)">(optional)</span><small>ค่าคอมหน้าร้าน — เฉพาะคนที่มีติ๊ก 🏪 ใน Staff · แผ่นที่ขายเองบนแท็บเล็ต · 0 = ไม่ใช้</small></label><input type="number" id="pgr-poscomm" step="0.05" placeholder="0"></div>
@@ -11792,7 +11793,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261229001;
+var KP_BUILD = 20261229002;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -43205,7 +43206,7 @@ function _auditRenderNow() {
 // (Days(5) × 450 = 2,250 ฿).
 //
 // Where it lives in Firebase
-//   payRates/<staffId>                   {day,ot,cont1,cont2,contEach,absMult,monthly}
+//   payRates/<staffId>                   {day,ot,cont1,cont2,contEach,absMult,monthly,absAmts}
 //   payRows/<staffId>/<rowId>            office-made extra rows (income or deduction)
 //   payGrid/<mk>/<staffId>/<row>/d<day>  the boxes — 'd' prefix so Firebase keeps
 //                                        an object and never turns it into an array
@@ -43447,6 +43448,17 @@ function pgRate(sid){
            contEach:n(r.contEach,0), absMult:n(r.absMult,2), monthly:n(r.monthly,0),
            comm:n(r.comm,0), posComm:n(r.posComm,0) };
 }
+// What one absent day costs. Normally day wage × factor. Somebody on a monthly salary
+// has no day wage, so that was always 0 — for them there is a fixed amount. absAmts =
+// {'2026-12':700}: an amount counts from its month on, so setting a new one never
+// rewrites a month that is already paid.
+function pgAbsFix(sid, mk){
+  var a=((payRates||{})[sid]||{}).absAmts||{}, best='';
+  Object.keys(a).forEach(function(k){ if(/^\d{4}-\d{2}$/.test(k) && k<=mk && k>best) best=k; });
+  var v=best?parseFloat(a[best]):0;
+  return v>0?v:0;
+}
+function pgAbsDay(sid, mk){ var R=pgRate(sid); return pgAbsFix(sid,mk)||R.day*R.absMult; }
 /* Panels the commission of a month is paid on. NOT the calendar month, and NOT
    the Sales tab's "Total Panels": the accountant closes the payroll one day
    before the month ends, so a month's own last day can never be in its own
@@ -43694,7 +43706,8 @@ function pgRowCalc(sid, mk, row){
     expl='POS panels('+pgN(cnt)+') × '+pgN(_pr);
   } else if(row.k==='abs'){
     each(function(v){ if(v>0) cnt++; });
-    amt=cnt*R.day*R.absMult; expl='Days('+cnt+') × '+pgN(R.day*R.absMult);
+    var _ad=pgAbsDay(sid,mk);
+    amt=cnt*_ad; expl='Days('+cnt+') × '+pgN(_ad);
   } else if(row.k==='adv'||row.k==='dmg'){
     each(function(v){ if(v){ amt+=v; cnt++; } });
     expl=cnt+' × entry';
@@ -43761,7 +43774,11 @@ function pgCalc(sid, mk){
 function pgMirror(mk, sid){
   if(!window.fbDB) return;
   var st=(staffList||[]).find(function(x){return x.id===sid;})||{};
-  var c=pgCalc(sid,mk), want={}, wantN={}, pre='pg-'+mk+'-'+sid+'-';
+  var c=pgCalc(sid,mk), want={}, wantN={}, tail=mk+'-'+sid+'-', pre='pg-'+tail, preF='pgf-'+tail;
+  // The fixed absent amount is booked under an id of its own. A tab still running an older
+  // build works that row out as 0 and would delete the line, this one would write it again,
+  // and the two would go on for ever; ids starting with pgf- the old code leaves alone.
+  var absF=pgAbsFix(sid,mk)>0, idOf=function(cat){ return (cat==='pg_abs'&&absF?preF:pre)+cat; };
   // the Tour Pay row is NOT mirrored — its lines are already real payLog entries
   c.rows.forEach(function(r){
     if(r.k==='tour') return;
@@ -43774,7 +43791,7 @@ function pgMirror(mk, sid){
   });
   if(c.R.monthly>0) want['pg_base']=c.R.monthly;
   Object.keys(want).forEach(function(cat){
-    var id=pre+cat, nt=wantN[cat]||'';
+    var id=idOf(cat), nt=wantN[cat]||'';
     var cur=(payLog||[]).find(function(e){ return e && e.id===id; });
     if(cur && Math.abs((parseFloat(cur.amount)||0)-want[cat])<0.005 && cur.whoName===(st.name||'')
        && String(cur.note||'')===nt) return;
@@ -43782,8 +43799,10 @@ function pgMirror(mk, sid){
       amount:want[cat], date:mk+'-01', ts:Date.now(), note:nt, by:'payroll-grid', pg:1, photoUrl:'' });
   });
   (payLog||[]).forEach(function(e){
-    if(!e || !e.id || String(e.id).indexOf(pre)!==0) return;
-    if(want[String(e.id).slice(pre.length)]==null) window.fbDB.ref('payLog/'+e.id).remove();
+    var id=String(e&&e.id||''), p=id.indexOf(pre)===0?pre:id.indexOf(preF)===0?preF:'';
+    if(!p) return;
+    var cat=id.slice(p.length);
+    if(want[cat]==null || idOf(cat)!==id) window.fbDB.ref('payLog/'+id).remove();
   });
 }
 
@@ -43998,8 +44017,10 @@ function pgEmpHtml(sid, mk){
   }
   var rowsHtml=c.rows.map(function(r){ return pgRowHtml(sid,mk,r,dim,todayD,isCur,isPast); }).join('');
 
+  var _absF=pgAbsFix(sid,mk);
   var rateTxt = R.day>0
-    ? pgN(R.day)+' ฿/day · OT '+pgN(R.ot)+' · 📦 '+pgN(R.cont1||R.contEach)+'/'+pgN(R.cont2||(R.cont1||R.contEach)*2)+' · 🚫 ×'+pgN(R.absMult)+(R.monthly>0?' · 💰 '+pgN(R.monthly):'')
+    ? pgN(R.day)+' ฿/day · OT '+pgN(R.ot)+' · 📦 '+pgN(R.cont1||R.contEach)+'/'+pgN(R.cont2||(R.cont1||R.contEach)*2)+' · 🚫 '+(_absF?pgN(_absF)+' ฿':'×'+pgN(R.absMult))+(R.monthly>0?' · 💰 '+pgN(R.monthly):'')
+    : (_absF && R.monthly>0) ? '💰 '+pgN(R.monthly)+' · OT '+pgN(R.ot)+' · 🚫 '+pgN(_absF)+' ฿/day'
     : '⚠ no rates yet — tap the name / ยังไม่ได้ตั้งอัตรา';
 
   var extraLines=c.extras.map(function(e){
@@ -44089,7 +44110,7 @@ function pgSlipHtml(sid){
     // "Days(20) × 350" said the same thing a third time and buried the sheet.
     if(r.k==='work')      det=cnt+' วัน × '+pgN(R.day)+' ฿';
     else if(r.k==='ot')   det=pgN(cnt)+' ชม. × '+pgN(R.ot)+' ฿';
-    else if(r.k==='abs')  det=cnt+' วัน × '+pgN(R.day*R.absMult)+' ฿'
+    else if(r.k==='abs')  det=cnt+' วัน × '+pgN(pgAbsDay(sid,mk))+' ฿'
       +'<div class="dl">📅 '+esc(cellsOf(r).map(function(e){return e.d;}).join(', '))+'</div>';
     else if(r.k==='cont' || (r.custom && r.mode==='daily'))
       det=esc(r._c.expl||'')
@@ -44478,6 +44499,8 @@ function pgRateOpen(sid){
   function set(id,v){ var e=document.getElementById(id); if(e) e.value=(v?v:''); }
   set('pgr-day',R.day); set('pgr-ot',R.ot); set('pgr-c1',R.cont1); set('pgr-c2',R.cont2);
   set('pgr-ce',R.contEach); set('pgr-absmult',R.absMult); set('pgr-monthly',R.monthly);
+  _pgRateMk=pgMonth(); set('pgr-absfix',pgAbsFix(sid,_pgRateMk));
+  document.getElementById('pgr-absfix-mk').textContent=_pgRateMk.split('-').reverse().join('/');
   set('pgr-comm',R.comm);
   set('pgr-poscomm',R.posComm);
   // The colour square belongs to the office-salary list, so it only shows for
@@ -44489,7 +44512,7 @@ function pgRateOpen(sid){
   document.getElementById('pgrate-modal').classList.add('open');
 }
 function pgRateClose(){ document.getElementById('pgrate-modal').classList.remove('open'); _pgRateSid=''; }
-var _pgRateGrey=false;
+var _pgRateGrey=false, _pgRateMk='';
 function pgRateGreyPaint(){
   var b=document.getElementById('pgr-grey-btn'); if(!b) return;
   var col=_pgRateGrey?'var(--text3)':'var(--blue)';
@@ -44504,6 +44527,8 @@ function pgRateSave(){
   var r={ day:num('pgr-day'), ot:num('pgr-ot'), cont1:num('pgr-c1'), cont2:num('pgr-c2'),
           contEach:num('pgr-ce'), absMult:(isNaN(am)?2:am), monthly:num('pgr-monthly'),
           comm:num('pgr-comm'), posComm:num('pgr-poscomm') };
+  var fix=Math.max(0,num('pgr-absfix')), fixWas=pgAbsFix(sid,_pgRateMk), amts=((payRates||{})[sid]||{}).absAmts;
+  if(amts || fix!==fixWas){ r.absAmts=Object.assign({},amts); if(fix!==fixWas) r.absAmts[_pgRateMk]=fix; }
   payRates[sid]=r;
   if(window.fbDB) window.fbDB.ref('payRates/'+sid).set(r);
   // Only what actually moved goes into the audit log — a rate change silently
@@ -44513,6 +44538,7 @@ function pgRateSave(){
           comm:'💹 Commission ฿/panel', posComm:'🏪 POS commission ฿/panel'};
   var diff=Object.keys(LB).filter(function(k){ return was[k]!==r[k]; })
     .map(function(k){ return LB[k]+' '+pgN(was[k])+' → '+pgN(r[k]); });
+  if(fix!==fixWas) diff.push('🚫 Absent day, fixed ฿ (from '+_pgRateMk+') '+pgN(fixWas)+' → '+pgN(fix));
   if(diff.length){
     try{ auditAdd({ type:'payroll', area:'payroll', orderId:'💰 '+pgStaffName(sid),
       detail:'⚙️ Rates · '+diff.join(' · '), by:pgWho() }); }catch(e){}
