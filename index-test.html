@@ -11797,7 +11797,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261230002;
+var KP_BUILD = 20261230003;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -30078,6 +30078,23 @@ function fataxUnit(t){
   return 'ชิ้น';
 }
 function fataxNum(v){ return Math.round((parseFloat(String(v==null?0:v).replace(/[^0-9.\-]/g,''))||0)*100)/100; }
+// The invoice carries the date of the ORDER (office request, 30.12.2026), not the
+// day somebody gets round to printing it. An order without a usable date, or one
+// dated ahead, falls back to today. FlowAccount takes the number from the month of
+// this date, so an order of last month lands in last month's series and VAT report.
+function fataxDay(o){
+  var d=String((o&&o.date)||'').slice(0,10), t=kpTodayStr();
+  return (/^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(new Date(d+'T00:00:00')) && d<=t) ? d : t;
+}
+function fataxDmy(d){ return String(d||'').split('-').reverse().join('/'); }
+// What the chosen date means, right under the field.
+function fataxDayNote(){
+  var el=document.getElementById('fatax-day'), n=document.getElementById('fatax-day-n'); if(!el||!n) return;
+  var d=el.value, t=kpTodayStr(), od=el.getAttribute('data-od')||'';
+  if(!d || d>t){ n.style.color='#dc2626'; n.textContent='เลือกวันที่ ไม่เกินวันนี้ / pick a date, today at the latest'; return; }
+  if(d.slice(0,7)<t.slice(0,7)){ n.style.color='#b45309'; n.textContent='⚠️ เป็นเดือนที่ผ่านมาแล้ว: เลขที่และรายงานภาษีขายจะเป็นของเดือน '+d.slice(5,7)+'/'+d.slice(0,4)+' / an earlier month: number and VAT report belong to '+d.slice(5,7)+'/'+d.slice(0,4); return; }
+  n.style.color='var(--text2)'; n.textContent=(d===od)?'= วันที่ออเดอร์ / the order date':'ไม่ใช่วันที่ออเดอร์ ('+fataxDmy(od)+') / not the order date';
+}
 // Order → FlowAccount InlineDocument. Prices in the app are VAT-INCLUSIVE, so the
 // document says so and the 7% is backed out of the total (×7/107), like the
 // FlowAccount originals. Discount lines become the document discount; free lines
@@ -30118,7 +30135,7 @@ function fataxDoc(o, info){
     contactCode:'', contactName: info.name, contactAddress: info.addr,
     contactTaxId: info.tin||'', contactBranch: info.branch||'',
     contactNumber: String(o.phone||'').split(/[,\s\/]+/)[0]||'',
-    publishedOn: kpTodayStr(), dueDate: kpTodayStr(), creditType:1, creditDays:0,
+    publishedOn: info.day||fataxDay(o), dueDate: info.day||fataxDay(o), creditType:1, creditDays:0,
     salesName: (typeof currentStaffName!=='undefined'&&currentStaffName)?currentStaffName:'Office',
     projectName: 'KP Wallpanel ('+o.id+')', reference: String(o.id),
     isVatInclusive:true, isVat:true,
@@ -30151,7 +30168,7 @@ function fataxOpen(id){
         : ''))
     +(inv
       ? '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:var(--rs);padding:8px 10px;margin-bottom:10px;font-size:12px">'
-        +'✅ ออกแล้ว / already issued: <b>'+esc(inv.serial||('#'+inv.id))+'</b>'+(inv.mode==='sandbox'?' <b style="color:#b45309">[SANDBOX]</b>':'')
+        +'✅ ออกแล้ว / already issued: <b>'+esc(inv.serial||('#'+inv.id))+'</b>'+(inv.day?' · '+fataxDmy(esc(inv.day)):'')+(inv.mode==='sandbox'?' <b style="color:#b45309">[SANDBOX]</b>':'')
         +'<div style="margin-top:6px"><button type="button" onclick="fataxReprint(\''+esc(o.id)+'\')" style="padding:7px 12px;border:none;border-radius:var(--rs);background:#1d4ed8;color:#fff;font-size:12px;font-weight:700;cursor:pointer">🖨 พิมพ์อีกครั้ง / print again</button></div>'
       +'</div>'
       : '')
@@ -30177,11 +30194,15 @@ function fataxOpen(id){
       +'</select>'
       +'<input id="fatax-branch-n" type="text" inputmode="numeric" maxlength="5" value="'+esc(((o.taxBranch||'').match(/\d+/)||[''])[0])+'" placeholder="00001" style="width:90px;padding:8px;border:1px solid var(--border);border-radius:var(--rs);font-size:13px;background:var(--bg);color:var(--text)">'
     +'</div>'
+    +'<label style="font-size:11px;font-weight:700;color:var(--text2)" for="fatax-day">วันที่ในใบกำกับภาษี / Invoice date</label>'
+    +'<input id="fatax-day" type="date" value="'+fataxDay(o)+'" max="'+kpTodayStr()+'" data-od="'+esc(String(o.date||'').slice(0,10))+'" onchange="fataxDayNote()" oninput="fataxDayNote()" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:var(--rs);font-size:14px;font-weight:700;background:var(--bg);color:var(--text);margin:2px 0 3px">'
+    +'<div id="fatax-day-n" style="font-size:10.5px;margin-bottom:10px"></div>'
     +'<div id="fatax-prev" style="background:var(--bg2);border-radius:var(--rs);padding:9px 11px;margin-bottom:12px;font-size:12px"></div>'
     +'<button type="button" id="fatax-go" onclick="fataxCreate(\''+esc(o.id)+'\')" style="width:100%;padding:12px;border:none;border-radius:var(--rs);background:#16a34a;color:#fff;font-size:14px;font-weight:800;cursor:pointer">'+(inv?'🧾 ออกใบใหม่อีกใบ / issue ANOTHER invoice':'🧾 สร้าง + พิมพ์ / create + print')+'</button>'
     +'<div id="fatax-msg" style="font-size:12px;margin-top:8px;display:none"></div>'
   +'</div></div>';
   var wrap=document.createElement('div'); wrap.innerHTML=html; document.body.appendChild(wrap.firstChild);
+  fataxDayNote();
   // preview with the same maths the document will carry
   var d=fataxDoc(o,{name:'',addr:'',tin:'',branch:''});
   var pv=document.getElementById('fatax-prev');
@@ -30268,13 +30289,16 @@ function fataxCreate(id){
   var bt=(document.getElementById('fatax-branch-t')||{}).value;
   var bn=String((document.getElementById('fatax-branch-n')||{}).value||'').replace(/\D/g,'');
   var branch = bt==='b' ? ('สาขาที่ '+(bn||'00001')) : 'สำนักงานใหญ่';
-  var doc=fataxDoc(o,{name:name.trim(), addr:addr.trim(), tin:tin, branch:branch});
+  var day=String((document.getElementById('fatax-day')||{}).value||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day) || day>kpTodayStr()){ fataxMsg('เลือกวันที่ในใบกำกับภาษี ไม่เกินวันนี้ / pick the invoice date, today at the latest'); return; }
+  var doc=fataxDoc(o,{name:name.trim(), addr:addr.trim(), tin:tin, branch:branch, day:day});
   if(!doc.items.length){ fataxMsg('ออเดอร์นี้ไม่มีรายการที่คิดเงิน / no priced lines on this order'); return; }
   // In LIVE mode this creates a real tax invoice with a real INV number in the real
   // VAT report — that cannot be quietly undone, so it is not something to trigger by
   // reflex while testing. Sandbox goes straight through.
   if(window._fataxMode==='live' && !confirm('⚠️ LIVE — ออกใบกำกับภาษีจริง / this issues a REAL tax invoice\n\n'
       +(name.trim())+(tin?('  ·  TIN '+tin):'  ·  ไม่มี TIN / no TIN')+'\n'
+      +'วันที่ / date: '+fataxDmy(day)+'\n'
       +doc.grandTotal.toLocaleString('en-US')+' ฿  (VAT '+doc.vatAmount.toLocaleString('en-US')+' ฿)\n\n'
       +'เลขที่จริงในรายงานภาษีขาย ยกเลิกเองไม่ได้ / real number in the VAT report, not undoable here.\n'
       +'ดำเนินการต่อ? / continue?')) return;
@@ -30284,12 +30308,12 @@ function fataxCreate(id){
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(!j || !j.ok){ throw new Error((j&&j.error)||'no response'); }
-      o.taxInv={ id:j.id, serial:j.serial||'', at:Date.now(), mode:j.mode||'',
+      o.taxInv={ id:j.id, serial:j.serial||'', at:Date.now(), day:day, mode:j.mode||'',
                  by:(typeof currentStaffName!=='undefined'&&currentStaffName)?currentStaffName:'Office' };
       o.taxTIN=tin; o.taxBranch=branch; o.taxName=name.trim(); o.taxAddr=addr.trim();
       try{ syncOrders(); }catch(e){}
       try{ addLog('Tax invoice '+(j.serial||j.id)+' for '+o.id+(j.mode==='sandbox'?' [SANDBOX]':''),'+'); }catch(e){}
-      try{ auditAdd({type:'payment', orderId:o.id, by:o.taxInv.by, detail:'🧾 Tax invoice '+(j.serial||j.id)+(j.mode==='sandbox'?' [SANDBOX]':'')}); }catch(e){}
+      try{ auditAdd({type:'payment', orderId:o.id, by:o.taxInv.by, detail:'🧾 Tax invoice '+(j.serial||j.id)+' · '+fataxDmy(day)+(j.mode==='sandbox'?' [SANDBOX]':'')}); }catch(e){}
       fataxMsg('✅ '+(j.serial||('#'+j.id))+(j.mode==='sandbox'?' [SANDBOX]':'')+(j.pdfError?' — PDF ยังไม่มา ลองพิมพ์อีกครั้ง / PDF failed, use print again':''), true);
       if(btn){ btn.disabled=false; btn.textContent='🧾 ออกใบใหม่อีกใบ / issue ANOTHER invoice'; }
       try{ ofRenderOrders(); }catch(e){}

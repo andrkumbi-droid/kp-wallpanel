@@ -153,6 +153,7 @@ In-store sale: use zone "5- In-store", then "✓ Instore sale — paid, to packi
 ## Tax invoice
 - Order card "🧾 Tax invoice". ✓ means one was already issued.
 - Enter the 13-digit Tax ID and "🔍 ค้นสรรพากร" for a company, check name, address and branch, then "สร้าง + พิมพ์ / create + print". "print again" reprints; "issue ANOTHER invoice" makes a second real one.
+- "Invoice date" is filled with the date of the order. It can be changed, today at the latest. In an earlier month, the number and the VAT report belong to that month. The date of an invoice that already exists is changed in FlowAccount, not in the app.
 - A real invoice cannot be cancelled in the app. After an error message, first look in FlowAccount whether the invoice exists before pressing "create + print" again.
 - "LIVE" means a real VAT invoice; "SANDBOX" is a test.
 - "must be 13 digits (or empty)", "enter the bill-to name", "no priced lines on this order" say what to fix.
