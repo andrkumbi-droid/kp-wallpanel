@@ -11797,7 +11797,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261230001;
+var KP_BUILD = 20261230002;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -15164,6 +15164,7 @@ function ofCreate(){
     var _pvEl=document.getElementById('of-province');
     var _pvTyped=kpCanonProvince((_pvEl&&_pvEl.value)||'');
     var _pvAddr=kpCanonProvince(kpExtractProvince((document.getElementById('of-addr')||{}).value||''));
+    if(KP_PROVINCES.indexOf(_pvTyped)<0) _pvTyped=kpProvNear(_pvTyped)||_pvTyped;
     if(_pvTyped && _pvAddr && _pvTyped!==_pvAddr){
       if(!confirm('⚠ จังหวัดไม่ตรงกับที่อยู่ / Province does not match the address\n\n'
         +'ที่อยู่ / address: '+_pvAddr+'\n'
@@ -38653,8 +38654,50 @@ var KP_PROV_ALIAS={
   // deliberately NOT aliased: หนองบัว — there are sub-districts called ต.หนองบัว all over
   // the country, it would drag those addresses into หนองบัวลำภู.
 };
+// First two digits of a Thai postcode → province. One to one all over the
+// country (checked against the gazetteer, 7,436 sub-districts); only 10xxx is
+// shared by Bangkok and Samut Prakan — same delivery zone.
+var KP_ZIP_PROV={10:'กรุงเทพมหานคร',11:'นนทบุรี',12:'ปทุมธานี',13:'พระนครศรีอยุธยา',14:'อ่างทอง',15:'ลพบุรี',16:'สิงห์บุรี',17:'ชัยนาท',18:'สระบุรี',
+  20:'ชลบุรี',21:'ระยอง',22:'จันทบุรี',23:'ตราด',24:'ฉะเชิงเทรา',25:'ปราจีนบุรี',26:'นครนายก',27:'สระแก้ว',
+  30:'นครราชสีมา',31:'บุรีรัมย์',32:'สุรินทร์',33:'ศรีสะเกษ',34:'อุบลราชธานี',35:'ยโสธร',36:'ชัยภูมิ',37:'อำนาจเจริญ',38:'บึงกาฬ',39:'หนองบัวลำภู',
+  40:'ขอนแก่น',41:'อุดรธานี',42:'เลย',43:'หนองคาย',44:'มหาสารคาม',45:'ร้อยเอ็ด',46:'กาฬสินธุ์',47:'สกลนคร',48:'นครพนม',49:'มุกดาหาร',
+  50:'เชียงใหม่',51:'ลำพูน',52:'ลำปาง',53:'อุตรดิตถ์',54:'แพร่',55:'น่าน',56:'พะเยา',57:'เชียงราย',58:'แม่ฮ่องสอน',
+  60:'นครสวรรค์',61:'อุทัยธานี',62:'กำแพงเพชร',63:'ตาก',64:'สุโขทัย',65:'พิษณุโลก',66:'พิจิตร',67:'เพชรบูรณ์',
+  70:'ราชบุรี',71:'กาญจนบุรี',72:'สุพรรณบุรี',73:'นครปฐม',74:'สมุทรสาคร',75:'สมุทรสงคราม',76:'เพชรบุรี',77:'ประจวบคีรีขันธ์',
+  80:'นครศรีธรรมราช',81:'กระบี่',82:'พังงา',83:'ภูเก็ต',84:'สุราษฎร์ธานี',85:'ระนอง',86:'ชุมพร',
+  90:'สงขลา',91:'สตูล',92:'ตรัง',93:'พัทลุง',94:'ปัตตานี',95:'ยะลา',96:'นราธิวาส'};
+// The last free-standing 5-digit group; phone numbers and tax ids are longer or
+// carry dashes, amounts carry บาท or ฿ — none of them count.
+function kpZipOf(text){
+  var t=' '+String(text||'')+' ', re=/[^\d\-\/]([1-9]\d{4})(?=[^\d\-\/])(?!\s*(?:บาท|บ\.|฿|[.,]\d))/g, m, z='';
+  while((m=re.exec(t))!==null){
+    re.lastIndex=m.index+m[0].length;
+    if(/\d[.,]$/.test(t.slice(0,m.index+1))) continue;   // the tail of a decimal
+    if(KP_ZIP_PROV[m[1].slice(0,2)]) z=m[1];
+  }
+  return z;
+}
+function kpZipProvince(text){ var z=kpZipOf(text); return z?KP_ZIP_PROV[z.slice(0,2)]:''; }
+// Invisible characters from LINE out, ํา → ำ, and every slip after "พระนครศรี"
+// back to Ayutthaya: "พระนครศรีอยุธนา" contains "นครศรี", the short form of
+// นครศรีธรรมราช, and sent an Ayutthaya order south with a 4- number (30.12.2026).
+function kpProvText(s){
+  return kpThaiFix(String(s==null?'':s).replace(/[\u200B-\u200D\uFEFF\u00AD]/g,''))
+    .replace(/พระ\s*นคร\s*ศรี(?!อยุธยา)[\u0E00-\u0E7F]{0,7}/g,'พระนครศรีอยุธยา');
+}
+// A province typed with a slipped finger → the one it can only mean, else ''.
+// These are real districts that look like a slip of some other province.
+var KP_NOT_PROV=['พระนคร','อุทัย','สรรคบุรี','พนมสารคาม','ชุมพวง','ชุมพลบุรี','คอนสวรรค์','หนองหาน','เชียงคาน','ศรีเชียงใหม่','โพนสวรรค์','เชียงดาว','เชียงกลาง','หนองบัว','หนองฉาง','ปราณบุรี','เชียรใหญ่','คุระบุรี','ชัยบุรี','กระบุรี','รัตภูมิ'];
+function kpProvNear(name){
+  var t=kpGeoNorm(name); if(t.length<4 || KP_NOT_PROV.indexOf(t)>=0) return '';
+  var pre=KP_PROVINCES.filter(function(p){ return p.indexOf(t)===0; });
+  if(pre.length===1) return pre[0];
+  var lim=Math.min(3, Math.max(1, Math.floor(t.length/3))), best='', bd=99, second=99;
+  KP_PROVINCES.forEach(function(p){ var d=_kpLev(t,p); if(d<bd){ second=bd; bd=d; best=p; } else if(d<second) second=d; });
+  return (bd<=lim && bd<second) ? best : '';
+}
 function kpCanonProvince(p){
-  var t=String(p||'').trim(); if(!t) return '';
+  var t=kpProvText(p).trim(); if(!t) return '';
   // Staff sometimes type the marker along with the name ("จ.ปทุมธานี"). The dot or the
   // space is required — a bare "จ" prefix would eat the first letter of จันทบุรี.
   t=t.replace(/^(จังหวัด\s*|จ\.\s*|จ\s+)/,'').trim();
@@ -38664,25 +38707,38 @@ function kpCanonProvince(p){
   return t;
 }
 function kpExtractProvince(text){
-  var t=String(text||'');
-  if(!t) return '';
-  if(/กรุงเทพ|กทม/.test(t)) return 'กรุงเทพมหานคร';
-  // Canonical match — take the province whose name appears nearest the end.
+  var t=kpProvText(text);
+  if(!t.trim()) return '';
+  // 1. What the customer states with จ./จังหวัด, when it is a real province name.
+  var said='', mk='', m, re=/(?:จังหวัด|จ\s*\.|(?:^|[\s\d,)])จ\s)\s*([\u0E00-\u0E7F]+)/g;
+  while((m=re.exec(t))!==null) mk=m[1];
+  if(mk){
+    KP_PROVINCES.forEach(function(p){ if(mk.indexOf(p)===0) said=p; });
+    if(!said) for(var k in KP_PROV_ALIAS){ if(mk.indexOf(k)===0){ said=KP_PROV_ALIAS[k]; break; } }
+    if(said) return said;
+  }
+  if(/กรุงเทพมหานคร|กรุงเทพฯ|กทม/.test(t)) return 'กรุงเทพมหานคร';
+  // 2. The postcode: no typing slip in the province name can bend it.
+  var zp=kpZipProvince(t);
+  if(zp==='กรุงเทพมหานคร' && /ปราการ|พระประแดง|บางพลี|บางบ่อ|บางเสาธง/.test(t)) zp='สมุทรปราการ';
+  if(zp) return zp;
+  if(/กรุงเทพ/.test(t)) return 'กรุงเทพมหานคร';
+  // 3. จ. + a misspelt name.
+  var near=mk?kpProvNear(mk):''; if(near) return near;
+  // 4. A bare name — take the province whose name appears nearest the end.
   var best='', bestIdx=-1;
-  for(var i=0;i<KP_PROVINCES.length;i++){
-    var idx=t.lastIndexOf(KP_PROVINCES[i]);
-    if(idx>bestIdx){ bestIdx=idx; best=KP_PROVINCES[i]; }
-  }
-  // Short forms count too, and the one nearest the end wins over an earlier full name.
-  for(var a in KP_PROV_ALIAS){
-    var ia=t.lastIndexOf(a);
-    if(ia>bestIdx){ bestIdx=ia; best=KP_PROV_ALIAS[a]; }
-  }
+  var see=function(name,prov){
+    var ix=t.lastIndexOf(name); if(ix<=bestIdx) return;
+    // เลย is also just a word ("อยู่ในวัดเลย"), ตาก and น่าน sit inside others:
+    // the short names count only when they stand free.
+    if(name.length<=4 && !/เมือง$/.test(t.slice(0,ix))
+       && (/[\u0E00-\u0E7F]/.test(t.charAt(ix-1)) || /[\u0E00-\u0E7F]/.test(t.charAt(ix+name.length)))) return;
+    bestIdx=ix; best=prov;
+  };
+  KP_PROVINCES.forEach(function(p){ see(p,p); });
+  for(var a in KP_PROV_ALIAS) see(a,KP_PROV_ALIAS[a]);
   if(best) return best;
-  // Fallback: explicit marker with a spelling not in the list.
-  var m=t.match(/จังหวัด\s*([^\s,\d]+)/)||t.match(/จ[.\s]\s*([^\s,\d]+)/);
-  if(m) return m[1].trim();
-  return '';
+  return mk;   // a spelling nobody can place — shown as it was typed
 }
 // Province → delivery zone map (Thai canonical + English names). Zone numbers per
 // KP: Northern=1, Bangkok/Central=#, Northeastern=2, Eastern=3, Southern=4.
@@ -38792,7 +38848,7 @@ function kpProvinceZone(prov){
   var n=t.toLowerCase().replace(/[\s\-\.]/g,'');
   if(KP_PROV_ZONE[n]) return KP_PROV_ZONE[n];                 // English normalized
   for(var k in KP_PROV_ZONE){ if(/[ก-๙]/.test(k) && t.indexOf(k)>=0) return KP_PROV_ZONE[k]; } // Thai embedded
-  return '';
+  return KP_PROV_ZONE[kpProvNear(canon)]||'';                 // a typing slip: สุราษธานี, ปหมธานี
 }
 // Province typed in the EDIT dialog → suggest the matching zone. Only fills the
 // select; nothing is saved until the Save button.

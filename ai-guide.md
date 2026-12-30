@@ -19,7 +19,7 @@
 - Also here: unpaid orders, active tours, and Quick Actions (New Order, Tour Plan, Payment, Container).
 
 ## New Order
-1. Open "New Order". Choose "Zone / โซน", or type the province and the zone is picked automatically.
+1. Open "New Order". Choose "Zone / โซน", or type the province and the zone is picked automatically. A pasted address fills province and zone by itself; the postcode is read too, so a misspelt province still gets the right zone.
 2. Tap the green button next to "Order No." to get a number.
 3. Fill Customer, Phone, Address, "Contact channel / ช่องทางติดต่อ" and the chat name. "⚡ Quick paste / วางทั้งหมด" splits a pasted text into the fields.
 4. Add panels ("Add panel / เพิ่มแผ่น") and edge strips ("Add edge strip / เพิ่มขอบ"). Set clips, extra, "Discount / ส่วนลด" and "Delivery / ค่าจัดส่ง" if needed.
