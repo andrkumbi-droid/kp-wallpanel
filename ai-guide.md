@@ -2,7 +2,7 @@
 
 ## Basics
 - KP Wallpanel sells wall panels, edge strips, corners and clips, wholesale and in the shop. Orders are packed in the warehouse and go out with own drivers (tours), Lalamove or a shipping company, or the customer picks them up.
-- Order numbers start with the zone: "#" Bangkok and surroundings, "1-" Northern, "2-" Northeastern, "3-" Eastern, "4-" Southern, "5-" In-store. "-C" at the end is a claim or exchange order. Four digits (#0002, 4-0005) are orders from January 2027 on, counted from 1 again in every zone; three digits (#890, 4-005) are older orders. 4-005 and 4-0005 are two different orders.
+- Order numbers start with the zone: "#" Bangkok and surroundings, "1-" Northern, "2-" Northeastern, "3-" Eastern, "4-" Southern, "5-" In-store. "-C" at the end is a claim or exchange order. Numbers started from 1 again in every zone in January 2027. A number without a year is this year's order (#002, 4-005). An order from 2026 always shows "/26" at the end (#890/26, 4-005/26). 4-005 and 4-005/26 are two different orders. To find an old order, type 4-005/26 or 4-005 2026 in the search; typing only 4-005 shows both. The orders of 1 January 2027 kept their old numbers and show "/26" too.
 - Product codes: KP… = WPC wall panels, K-PVC-… = PVC wall panels, KPA… = outdoor (ASA) panels, L…, LA…, VA… = corner profiles, U… = end profiles, T… and H… = joining profiles, CLIP = clips. KP36 and KP036, L7 and L007 are the same product.
 - Units: panels are counted in แผ่น, profiles in เส้น, clips in ตัว (sold by the bag). CTN = carton.
 - Tour numbers look like 261227-4: the date (year, month, day), then the running number of that day.

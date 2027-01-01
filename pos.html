@@ -1214,7 +1214,7 @@ input:focus,select:focus,textarea:focus{ border-color:var(--gold3); box-shadow:0
    payFeed, orderPhotos, auditLog, pushQueue) so office/warehouse/kiosk
    pick everything up without changes. Season-scoped via PDB (v2/).
    ═══════════════════════════════════════════════════════════════════════ */
-var POS_BUILD='pos-1.7.8';
+var POS_BUILD='pos-1.7.9';
 document.getElementById('pos-ver').textContent=POS_BUILD;
 try{ document.getElementById('hist-ver').textContent=POS_BUILD; }catch(e){}
 var KP_DEV_ID='pos'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
@@ -2602,6 +2602,20 @@ function buildLineItems(){
 var POS_GOODS=['panel','lcorner','ttrim','utrim','uedge','tedge','pvc','clips'];
 function posIsGoods(l){ return !!l && POS_GOODS.indexOf(l.type)>=0 && (parseInt(l.qty,10)||0)>0; }
 
+// Order number as people see it: 4-0005 → 4-005, last year's 4-005 → 4-005/26. Same rule as
+// kpNo in index.html; ids, keys and links keep the full number. Never twice on one value.
+function kpNo(id){
+  var m=/^(#|[1-5]-)(\d+)(.*)$/.exec(String(id==null?'':id)); if(!m) return id;
+  return m[2].length>3 ? m[1]+String(parseInt(m[2],10)).padStart(3,'0')+m[3] : id+'/26';
+}
+// Search: 4-005 finds both years, 4-005/26 or 4-005 2026 only the order of that year.
+function kpNoHit(id, q){
+  id=String(id==null?'':id).toLowerCase(); q=String(q==null?'':q).trim().toLowerCase().replace(/^#\s*(?=[1-5]-)/,'').replace(/(\d)\/(?:20?2?)?$/,'$1');   // "4-005/2" is still being typed
+  if(!id || !q) return !q;
+  var y=/^(#|[1-5]-)?\s*(\d+)(-c\d*)?\s*([\/ -])\s*(?:20)?(26|27)$/.exec(q);
+  if(y && (y[1]||y[4]!=='-')){ var p=(y[1]||'#')+y[2].padStart(y[5]==='26'?3:4,'0')+(y[3]||''); return id===p || id.indexOf(p+'-')===0; }
+  return (/^(#|[1-5]-)\d{4}/.test(id) ? kpNo(id) : id).indexOf(q)>=0 || (/^(#|[1-5]-)\d{4}/.test(q) && id.indexOf(q)===0);
+}
 /* atomic order number per zone — counter transaction + existence check.
    Since January 2027 four digits, counted from 1 again (kpNoTops in index.html). */
 function reserveOrderNo(zone){
@@ -2876,11 +2890,11 @@ function posFinalize(pay){
       if(o.status==='delivered') audit({type:'status', orderId:no, from:'new', to:'delivered', by:o.createdBy, detail:'🏪 POS ลูกค้ารับของที่ร้าน'});
       if(o.status==='packing'){
         audit({type:'status', orderId:no, from:'new', to:'packing', by:o.createdBy, detail:'🏪 POS ส่งแพ็ค — เสร็จแล้วส่งมอบเลย'});
-        pushQ('warehouse','📦 New Order: '+no, zone+' · '+o.panels, {tag:'new-order'});
+        pushQ('warehouse','📦 New Order: '+kpNo(no), zone+' · '+o.panels, {tag:'new-order'});
       }
-      if(isDel) pushQ('warehouse','📦 New Order: '+no, zone+' · '+o.panels, {tag:'new-order'});
-      if(tax) pushQ('office','🧾 ขอใบกำกับภาษี: '+no, (tax.name||'')+' '+(tax.tin||''), {tag:'tax-req'});
-      pushQ('office','🏪 POS order: '+no, o.createdBy+' · '+fmtB(t.grand), {tag:'pos-order'});
+      if(isDel) pushQ('warehouse','📦 New Order: '+kpNo(no), zone+' · '+o.panels, {tag:'new-order'});
+      if(tax) pushQ('office','🧾 ขอใบกำกับภาษี: '+kpNo(no), (tax.name||'')+' '+(tax.tin||''), {tag:'tax-req'});
+      pushQ('office','🏪 POS order: '+kpNo(no), o.createdBy+' · '+fmtB(t.grand), {tag:'pos-order'});
       function finish(){
         _clearWarn();
         lastOrder={o:o, t:t, lines:ps.lines, paid:pay?pay.amt:0, change:(pay&&pay.change)||0, method:pay?pay.method:'', cash:(pay&&pay.cash)||0, online:(pay&&pay.online)||0};
@@ -3043,7 +3057,7 @@ function showConfirm(o,t){
   var d=new Date();
   $('cf-date').textContent='วันที่ '+d.getDate()+'/'+(d.getMonth()+1)+'/'+(d.getFullYear()+543);
   // no number yet — it is issued when the payment step is confirmed
-  $('cf-no').textContent = o.id || '· · ·';
+  $('cf-no').textContent = kpNo(o.id) || '· · ·';
   var _lines=(pendingSale&&pendingSale.lines)||cart.lines;
   // photo gallery between the order number and the summary — panels only,
   // one picture per model, centered, wrapping when there are several
@@ -3271,7 +3285,7 @@ function posPaySkip(){
 function posDone(){
   var o=lastOrder&&lastOrder.o;
   $('done-title').textContent='เรียบร้อย! 🎉';
-  $('done-no').textContent=o?o.id:'—';
+  $('done-no').textContent=o?kpNo(o.id):'—';
   var sub= o&&o.zone==='Instore'
     ? (o.status==='delivered'?'ขายหน้าร้านสำเร็จ · ลูกค้ารับของแล้ว':'ส่งไปแพ็คแล้ว · คลังกำลังเตรียมของ')
     : 'ออเดอร์จัดส่งสร้างแล้ว · ออฟฟิศ/คลังรับช่วงต่อ';
@@ -3327,7 +3341,7 @@ function receiptCore(x){
   return '<div class="rc-head"><div class="kp">KP WALLPANEL</div><div class="tt">ใบเสร็จรับเงิน / RECEIPT</div>'
     +'<div class="sub">บริษัท พิมมิแกรนด์ จำกัด · โทร 063 749 8655 · kp-wallpanel.com</div>'
     +(x.copy?'<div style="margin-top:6px;font-size:13px;font-weight:800;letter-spacing:1px">*** พิมพ์ซ้ำ / REPRINT ***</div>':'')+'</div>'
-    +'<div class="rc-meta"><span>เลขที่ใบเสร็จ / Receipt No: <b>'+esc(x.rcNo||'—')+'</b></span><span>ออเดอร์ / Order: <b>'+esc(x.id||'')+'</b></span></div>'
+    +'<div class="rc-meta"><span>เลขที่ใบเสร็จ / Receipt No: <b>'+esc(x.rcNo||'—')+'</b></span><span>ออเดอร์ / Order: <b>'+esc(kpNo(x.id)||'')+'</b></span></div>'
     +'<div class="rc-meta"><span>วันที่ / Date: '+esc(x.dateTxt||'')+'</span>'
     +(x.cust?'<span>ลูกค้า / Customer: '+esc(x.cust)+(x.phone?' · '+esc(x.phone):'')+'</span>':'<span></span>')+'</div>'
     +'<table><tr><th>รายการ / Item</th><th>จำนวน</th><th>฿/หน่วย</th><th>รวม</th></tr>'+(x.rows||'')+'</table>'
@@ -3491,7 +3505,7 @@ function _posPrintFrame(docHTML, t){
 function posPrintReceipt(){
   var b=$('print-receipt').innerHTML;
   if(!b){ toast('ไม่มีใบเสร็จให้พิมพ์ / nothing to print'); return; }
-  posPrintHtml(b, 'KP-receipt-'+((lastOrder&&lastOrder.o&&lastOrder.o.id)||''));
+  posPrintHtml(b, 'KP-receipt-'+String(kpNo(lastOrder&&lastOrder.o&&lastOrder.o.id)||'').replace('/','-'));
 }
 /* ── Umweg fuer den Fall, dass der Druckauftrag aus der App nicht beim Drucker
    ankommt. Eine installierte App (PWA) im Vollbild ist bei Android nicht
@@ -3649,7 +3663,7 @@ function posCustSearch(){
                 :o.status==='cancelled'?'':'<span class="st-pill st-packing">'+esc(o.status)+'</span>';
           return '<div style="padding:7px 0;border-bottom:1px dashed var(--border)">'
             +'<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">'
-              +'<b style="font-size:14px">'+esc(o.id)+'</b>'
+              +'<b style="font-size:14px">'+esc(kpNo(o.id))+'</b>'
               +'<span style="font-size:12.5px;color:var(--text2)">'+esc(o.date||'')+'</span>'
               +'<b class="num" style="font-size:14px">'+esc(o.total||'')+'</b>'+st
             +'</div>'
@@ -3788,7 +3802,7 @@ function posHistRender(){
   var rows=histRows();
   var q=_histQ.trim().toLowerCase();
   if(q) rows=rows.filter(function(r){
-    return ((r.id||'')+' '+(r.cust||'')+' '+(r.phone||'')+' '+(r.receiptNum||'')).toLowerCase().indexOf(q)>=0;
+    return kpNoHit(r.id,q)||(String(kpNo(r.id)||'').replace(/\/26$/,'')+' '+(r.cust||'')+' '+(r.phone||'')+' '+(r.receiptNum||'')).toLowerCase().indexOf(q)>=0;
   });
   var older = _histOldLoaded ? ''
     : '<button class="btn btn-ghost press" id="hist-old-btn" style="width:100%;min-height:52px;margin-top:6px" onclick="posHistOld()">'
@@ -3808,7 +3822,7 @@ function posHistRender(){
     if(r.zone) sub.push(esc(r.zone));
     return '<div class="opt-card" style="padding:13px 15px;margin-bottom:10px">'
       +'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">'
-        +'<b style="font-size:17px">'+esc(r.id||'⏳ ยังไม่มีเลข')+'</b>'
+        +'<b style="font-size:17px">'+esc(kpNo(r.id)||'⏳ ยังไม่มีเลข')+'</b>'
         +histPill(r.status)
         +'<div style="flex:1"></div>'
         +'<b class="num" style="font-size:16px">'+fmtB(r.amt||0)+'</b>'
@@ -3835,7 +3849,7 @@ function posHistPrint(id, asTab){
     if(!o){ toast('⚠️ ไม่พบออเดอร์นี้ / order not found', 4000); chime(false); return; }
     if(!o.id) o.id=id;
     try{
-      var body=receiptFromOrder(o), t='KP-receipt-'+id;
+      var body=receiptFromOrder(o), t='KP-receipt-'+String(kpNo(id)).replace('/','-');
       if(asTab) posOpenDocTab(posReceiptDocHtml(body, t));
       else posPrintHtml(body, t);
     }
@@ -3873,7 +3887,7 @@ function posHistOld(){
 PDB.ref('posPending').on('child_changed', function(s){
   var p=s.val();
   if(!p || !me || p.sellerId!==me.id) return;
-  if(p.status==='created'){ toast('✅ ออฟฟิศออกเลขแล้ว: '+(p.orderId||'')); chime(); }
+  if(p.status==='created'){ toast('✅ ออฟฟิศออกเลขแล้ว: '+(kpNo(p.orderId)||'')); chime(); }
   if(p.status==='rejected'){ toast('⚠️ ออฟฟิศตีกลับออเดอร์'+(p.reason?': '+p.reason:'')); chime(false); }
   renderPendingBadge();
 });
