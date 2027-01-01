@@ -3260,6 +3260,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
       });
       db.ref('orders').on('value', function(snap) {
         orders = snap.val() ? Object.values(snap.val()) : [];
+        try{ orders = kpNoSorted(orders); }catch(e){}
         // Record the remote snapshot so syncOrders() only pushes THIS device's own deltas
         // (see syncOrders) — this is what stops a stale client clobbering others' changes.
         try{ _ordSnap = {}; orders.forEach(function(o){ _ordSnap[_ordKey(o)] = JSON.stringify(o); }); }catch(e){}
@@ -3301,6 +3302,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
       });
       db.ref('wOrders').on('value', function(snap) {
         wOrders = snap.val() ? Object.values(snap.val()) : [];
+        try{ wOrders = kpNoSorted(wOrders); }catch(e){}
         try{ fbSeedSnap('wOrders', snap.val()); }catch(e){}
         try{if(document.getElementById('s-warehouse').classList.contains('active'))whRender();}catch(e){}
       });
@@ -3617,7 +3619,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
         qtCatalog = snap.val() || {};
         try{ qtRebuildProducts(); }catch(e){}
       });
-      db.ref('orderCounters').on('value', function(snap) {
+      db.ref('orderNo2027').on('value', function(snap) {
         if(snap.val()) Object.assign(orderCounters, snap.val());
         // Ensure counters are never below the defined minimums
         var needsUpdate = false;
@@ -3627,7 +3629,7 @@ body.nvd #s-office.nv :is(#btm-one,#btm-all,#btf-panels,#btf-all,#poslog-filters
             needsUpdate = true;
           }
         });
-        if(needsUpdate) db.ref('orderCounters').set(orderCounters);
+        if(needsUpdate) db.ref('orderNo2027').set(orderCounters);
       });
       db.ref('receiptNum').on('value', function(snap) {
         if(snap.val() && snap.val().num) currentReceiptNum = snap.val().num;
@@ -6144,8 +6146,8 @@ var orderCounters = {
   "instore": 0
 };
 // Minimum counter values — Firebase will be updated if it's behind these.
-// Reset to 0 for the continuous new master sheet (numbering restarts at 001:
-// #001 / 1-001 / 2-001 / 3-001 / 4-001 / 5-001). Rolls over to 1 again after 999.
+// Numbering restarted for 2027, see kpNoTops. The counters live in v2/orderNo2027;
+// v2/orderCounters belongs to the three-digit numbers of 2026 and stays as it is.
 var ORDER_COUNTER_MIN = {
   "bangkok": 0,
   "northern": 0,
@@ -11797,7 +11799,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20261230003;
+var KP_BUILD = 20270102001;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -15233,8 +15235,8 @@ function ofCreate(){
   }
   // Increment counter atomically in Firebase when order is created
   var zKey2 = zoneVal.toLowerCase();
-  if(window.fbDB && zKey2) {
-    window.fbDB.ref('orderCounters/'+zKey2).transaction(function(current) {
+  if(window.fbDB && zKey2 && kpNoNew(no)) {
+    window.fbDB.ref('orderNo2027/'+zKey2).transaction(function(current) {
       var cur = parseInt(current) || orderCounters[zKey2];
       var _p = orderIdParts(no); var orderNum = _p ? _p.num : (parseInt(no.replace(/[^0-9]/g,''))||0);
       // Only update if this order number is >= current counter
@@ -16369,7 +16371,7 @@ function ofRepairTotals(){
     if(Math.abs(fix-naive)>=1) bad.push({id:o.id, o:o, cur:o.total, fix:fix});
   });
   if(!bad.length){ alert('✓ No collapsed totals found / ไม่พบยอดผิด — the app data is clean. If the SHEET still shows wrong values, tell me the order numbers and I push them.'); return; }
-  bad.sort(function(a,b){ return String(a.id).localeCompare(String(b.id), undefined, {numeric:true}); });
+  bad.sort(function(a,b){ return kpNoCmp(a.id,b.id); });
   var list=bad.map(function(b){ return b.id+':   '+String(b.cur).trim()+'   →   '+b.fix.toLocaleString('en-US')+' ฿'; }).join('\n');
   if(!confirm('Found '+bad.length+' collapsed total(s)\n(current → correct from qty×price):\n\n'+list+'\n\nFix and push to the sheet now?')) return;
   bad.forEach(function(b){
@@ -16764,7 +16766,7 @@ function ofRenderOrders(){
     f = f.slice().sort(function(a,b){
       var ra=zoneRank[a.zone]==null?9:zoneRank[a.zone], rb=zoneRank[b.zone]==null?9:zoneRank[b.zone];
       if(ra!==rb) return ra-rb;
-      if(ofFilt_==='priority') return (a.id||'').localeCompare(b.id||'',undefined,{numeric:true});
+      if(ofFilt_==='priority') return kpNoCmp(a.id,b.id);
       return (b.date||'').localeCompare(a.date||'');
     });
   } else {
@@ -16841,7 +16843,7 @@ function ofSalesMonthOrders(){
     return (d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'))===mk;
   }).sort(function(a,b){
     if((a.date||'')!==(b.date||'')) return (a.date||'')<(b.date||'')?1:-1;   // newest day first
-    return String(b.id||'').localeCompare(String(a.id||''), undefined, {numeric:true});
+    return kpNoCmp(b.id,a.id);
   });
 }
 function _moTotal(o){ return parseFloat(String(o.total||'').replace(/[^0-9]/g,''))||0; }
@@ -22988,7 +22990,7 @@ function ctnMissingOrders(){
   return (orders||[]).filter(function(o){
     return o && ST[o.status] && !(parseInt(o.ctn,10)>0) && !(parseInt(o.bundle,10)>0);
   }).sort(function(a,b){
-    return String(a.zone||'').localeCompare(String(b.zone||'')) || String(a.id).localeCompare(String(b.id),undefined,{numeric:true});
+    return String(a.zone||'').localeCompare(String(b.zone||'')) || kpNoCmp(a.id,b.id);
   });
 }
 function ctnMissOpen(){
@@ -31831,7 +31833,7 @@ function poConvert(id){
   var zone=p.zone||'Bangkok';
   var no=peekNextOrderNo(zone);
   // raise the stored counter (cosmetic; peek derives live anyway)
-  try{ var zKey=zone.toLowerCase(); if(window.fbDB) window.fbDB.ref('orderCounters/'+zKey).transaction(function(cur){var c=parseInt(cur)||orderCounters[zKey]||0;var pp=orderIdParts(no);var n=pp?pp.num:0;return n>=c?n:c;}); }catch(e){}
+  try{ var zKey=zone.toLowerCase(); if(window.fbDB) window.fbDB.ref('orderNo2027/'+zKey).transaction(function(cur){var c=parseInt(cur)||orderCounters[zKey]||0;var pp=orderIdParts(no);var n=pp?pp.num:0;return n>=c?n:c;}); }catch(e){}
   var li=(p.lineItems||[]).slice();
   var panels=li.filter(function(x){return x.type==='panel';}).map(function(x){return x.code+' × '+x.qty;});
   var lc=li.filter(function(x){return ['lcorner','tedge','uedge','ttrim','utrim'].indexOf(x.type)>=0;}).map(function(x){return x.code+' × '+x.qty;});
@@ -33532,18 +33534,17 @@ function importFromMirror(opts){
       // Counter = true highest order number per zone across the WHOLE master
       // (incl. pre-cutoff orders), so the app never reuses an existing number.
       try{
-        var _maxZ={}, _PRODT={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1,clip:1,clips:1};
-        all.forEach(function(o){
+        var _PRODT={panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1,clip:1,clips:1};
+        var _maxZ=kpNoTops(all, function(o){
           // Counter follows only rows with a REAL product. A date-only row (an
           // empty pre-numbered slot, or a deleted/cleared test order whose date
           // lingers in the master) must NEVER inflate the next number.
           var hasProd=(o.lineItems||[]).some(function(li){ return _PRODT[li.type]; });
-          if(!hasProd) return;
+          if(!hasProd) return false;
           // Skip recently-deleted orders (tombstone) so mirror propagation lag
           // doesn't keep the counter artificially high after a deletion.
           var _dk=(o.id||'').replace(/[^a-zA-Z0-9]/g,'_');
-          if(recentlyDeleted[_dk] && (Date.now()-recentlyDeleted[_dk])<300000) return;
-          var p=orderIdParts(o.id); if(p && p.num>(_maxZ[p.key]||0)) _maxZ[p.key]=p.num;
+          return !(recentlyDeleted[_dk] && (Date.now()-recentlyDeleted[_dk])<300000);
         });
         var _ctrChg=false;
         Object.keys(orderCounters).forEach(function(k){
@@ -33551,7 +33552,7 @@ function importFromMirror(opts){
           var correct=Math.max(_maxZ[k]||0, minC);
           if((parseInt(orderCounters[k])||0)!==correct){ orderCounters[k]=correct; _ctrChg=true; }
         });
-        if(_ctrChg && window.fbDB) window.fbDB.ref('orderCounters').set(orderCounters);
+        if(_ctrChg && window.fbDB) window.fbDB.ref('orderNo2027').set(orderCounters);
       }catch(e){}
       var cand = all.filter(function(o){ return o.date && o.date >= SHEETS_CUTOFF; });
       var existing={}; orders.forEach(function(o){ existing[o.id]=o; });
@@ -34652,6 +34653,40 @@ function selectZone(zone) {
 }
 
 
+// ── ORDER NUMBERS 2027 ──────────────────────────────────────────────────────
+// Every zone counts from 1 again, so the number at the end of the year says how
+// many orders the zone had. From now on a number has FOUR digits (#0002, 4-0005):
+// the three-digit ones up to #890 stay in the system with their photos, payments
+// and sheet rows, and one id must never mean two orders. A busy zone also passes
+// 999 within the year.
+// Orders that still got an old number on or after this day count as the first
+// ones: four of them in the South → the next one there is 4-0005.
+var KP_NO_FROM='2027-01-01';
+function kpNoNew(id){ return /^(?:#|[1-5]-)\d{4,}/.test(String(id||'')); }
+// Highest number in use per zone. take(o) may leave orders out.
+function kpNoTops(list, take){
+  var top={}, old={};
+  (list||[]).forEach(function(o){
+    if(!o || (take && !take(o))) return;
+    var p=orderIdParts(o.id); if(!p) return;
+    if(kpNoNew(o.id)){ if(p.num>(top[p.key]||0)) top[p.key]=p.num; }
+    else if(String(o.date||'')>=KP_NO_FROM && /^(?:#|[1-5]-)\d+$/.test(o.id)) old[p.key]=(old[p.key]||0)+1;
+  });
+  Object.keys(old).forEach(function(k){ if(!top[k]) top[k]=old[k]; });
+  return top;
+}
+// Sort key: zone, then the three-digit numbers, then the four-digit ones.
+function kpNoKey(id){
+  id=String(id||''); var m=/^(#|\d-)(\d+)(.*)$/.exec(id);
+  return m ? m[1]+(m[2].length>3?'1':'0')+('00000000'+m[2]).slice(-8)+m[3] : '~'+id;
+}
+function kpNoCmp(a, b){ var x=kpNoKey(a), y=kpNoKey(b); return x<y?-1:x>y?1:0; }
+// Firebase hands the orders over sorted by key, which would put 4-0005 in front of
+// 4-001. Lists without an order of their own rely on "oldest number first".
+function kpNoSorted(arr){
+  return arr.map(function(o){ return [kpNoKey(o&&o.id).replace(/^#/,'_'), o]; })
+    .sort(function(a,b){ return a[0]<b[0]?-1:a[0]>b[0]?1:0; }).map(function(x){ return x[1]; });
+}
 // Extract the numeric part of an order id, correctly handling the zone prefix
 // ("4-540" → 540, "#800" → 800). Returns {key, num} or null.
 function orderIdParts(id){
@@ -34672,19 +34707,15 @@ function syncCountersWithOrders() {
   // mirror sync running. Firebase `orders` holds every real order, so its
   // per-zone max is authoritative; empty pre-numbered master rows are never
   // imported here, so they can't inflate it.
-  var maxZ = {};
   var _PRODT = {panel:1,lcorner:1,tedge:1,uedge:1,ttrim:1,utrim:1,clip:1,clips:1};
-  orders.forEach(function(o) {
+  var maxZ = kpNoTops(orders, function(o) {
     // Skip recently-deleted orders so a freed top number gets reused, not skipped.
     var dk = (o.id||'').replace(/[^a-zA-Z0-9]/g,'_');
-    if(recentlyDeleted[dk] && (Date.now()-recentlyDeleted[dk])<300000) return;
+    if(recentlyDeleted[dk] && (Date.now()-recentlyDeleted[dk])<300000) return false;
     // Only REAL orders (with an actual product line) raise the counter — empty
     // ghost orders (e.g. a blank pre-numbered master row that got imported)
     // must never inflate the next number.
-    var hasProd = (o.lineItems||[]).some(function(li){ return _PRODT[li.type]; });
-    if(!hasProd) return;
-    var p = orderIdParts(o.id); if(!p) return;
-    if(p.num > (maxZ[p.key]||0)) maxZ[p.key] = p.num;
+    return (o.lineItems||[]).some(function(li){ return _PRODT[li.type]; });
   });
   var changed = false;
   Object.keys(orderCounters).forEach(function(k) {
@@ -34692,7 +34723,7 @@ function syncCountersWithOrders() {
     var correct = Math.max(maxZ[k]||0, minC);
     if((parseInt(orderCounters[k])||0) !== correct) { orderCounters[k] = correct; changed = true; }
   });
-  if(changed && window.fbDB) window.fbDB.ref('orderCounters').set(orderCounters);
+  if(changed && window.fbDB) window.fbDB.ref('orderNo2027').set(orderCounters);
 }
 
 function generateOrderNo() {
@@ -34723,15 +34754,10 @@ function peekNextOrderNo(zone) {
   // test orders. Every existing order reserves its number — including clip-only,
   // extra-only or direct-sale orders that have no product line items — so the
   // next number can never collide with an order that already exists.
-  var maxReal=0;
-  (orders||[]).forEach(function(o){
-    var p=orderIdParts(o.id); if(p && p.key===key && p.num>maxReal) maxReal=p.num;
-  });
+  var maxReal=kpNoTops(orders)[key]||0;
   var minC=(typeof ORDER_COUNTER_MIN!=='undefined' && ORDER_COUNTER_MIN[key]) || 0;
   var current = Math.max(maxReal, minC);
-  var next = current + 1;
-  if(next > 999) next = 1; // rollover 999 → 1 (continuous master sheet)
-  return prefix + String(next).padStart(3, '0'); // zero-pad: #001 / 1-001 / …
+  return prefix + String(current + 1).padStart(4, '0'); // #0002 / 4-0005, see kpNoTops
 }
 
 
@@ -34837,7 +34863,6 @@ function payShipperFilt(val) {
 
 function payRender() { _payRenderNow(); try{ mgRenderShippers(); }catch(e){} try{ chaseRefresh(); }catch(e){} }
 
-function ordNum(id){ var m = String(id||'').match(/(?:#|\d-)?(\d+)/); return m ? parseInt(m[1],10) : 0; }
 var payZoneCollapsed = {};
 function payToggleZone(z){
   payZoneCollapsed[z] = !payZoneCollapsed[z];
@@ -34997,7 +35022,7 @@ function _payRenderNow() {
     if(pq) pending = pending.filter(function(o){ var hay=((o.id||'')+' '+(o.customer||'')+' '+(o.phone||'')+' '+(o.address||'')+' '+(o.zone||'')).toLowerCase(); return hay.indexOf(pq)>=0; });
     if(pending.length){
       var pRk={Bangkok:0,Northern:1,Northeastern:2,Eastern:3,Southern:4,Instore:5};
-      pending.sort(function(a,b){ var ra=pRk[a.zone]==null?9:pRk[a.zone], rb=pRk[b.zone]==null?9:pRk[b.zone]; if(ra!==rb) return ra-rb; return ordNum(a.id)-ordNum(b.id); });
+      pending.sort(function(a,b){ var ra=pRk[a.zone]==null?9:pRk[a.zone], rb=pRk[b.zone]==null?9:pRk[b.zone]; if(ra!==rb) return ra-rb; return kpNoCmp(a.id,b.id); });
       var pendTot = pending.reduce(function(a,o){ return a+(parseFloat(String(o.total||'').replace(/[^0-9]/g,''))||0); },0);
       payPendingHtml = '<div class="x-p-pend x-sheet x-rows" style="margin-top:18px">'
         +'<div class="x-h" style="font-size:12px;font-weight:800;color:#b45309;background:var(--n0,#fef3c7);border:1px solid #fde68a;border-radius:var(--rs);padding:8px 12px;margin-bottom:8px">🚚 Not delivered yet / ยังไม่ได้ส่ง · '+pending.length+' order'+(pending.length!==1?'s':'')+' · '+pendTot.toLocaleString()+' ฿</div>';
@@ -35016,7 +35041,7 @@ function _payRenderNow() {
   filtered = filtered.slice().sort(function(a,b){
     var ra=pZoneRank[a.zone]==null?9:pZoneRank[a.zone], rb=pZoneRank[b.zone]==null?9:pZoneRank[b.zone];
     if(ra!==rb) return ra-rb;
-    return ordNum(a.id) - ordNum(b.id);
+    return kpNoCmp(a.id,b.id);
   });
   var pZoneLabel={Bangkok:'🏬 Bangkok / กรุงเทพฯ',Northern:'⛰️ Northern / ภาคเหนือ',Northeastern:'🌾 Northeastern / ภาคอีสาน',Eastern:'🌊 Eastern / ภาคตะวันออก',Southern:'🏝️ Southern / ภาคใต้',Instore:'🏪 Instore / หน้าร้าน',Other:'❔ Other / อื่นๆ'};
   var pHtml = '';
@@ -45708,7 +45733,14 @@ function ctrNormId(id){
   return s.toUpperCase();
 }
 function ctrOrderMap(){
-  var map={}; (typeof orders!=='undefined'?orders:[]).forEach(function(o){ if(o&&o.id) map[ctrNormId(o.id)]=o; });
+  // Without its zeros 4-005 of 2026 and 4-0005 of 2027 are both "4-5": the order not
+  // settled yet wins, then the one sent with CT, then the newer one.
+  var map={}, done=ctrSettledIds(), rank=function(o){ return (done[o.id]?'0':'1')+(ctrIsCT(o.shipper)?'1':'0')+String(o.date||''); };
+  (typeof orders!=='undefined'?orders:[]).forEach(function(o){
+    if(!o||!o.id) return; var k=ctrNormId(o.id), x=map[k];
+    if(!x || rank(o)>=rank(x)) map[k]=o;
+    if(kpNoNew(o.id)) map['='+o.id.replace(/^#/,'')]=o;   // written out in full there is no doubt
+  });
   return map;
 }
 // "6-049" mistyped for "4-049": same number, different zone prefix.
@@ -45819,7 +45851,7 @@ function ctrToggleMarkPaid(on){ if(_ctrDraft){ _ctrDraft.markPaid=!!on; ctrRende
 function ctrSettledIds(){
   var seen={};
   (window.ctRecons||[]).forEach(function(rec){
-    (rec.orderIds||[]).forEach(function(id){ seen[ctrNormId(id)]=rec.id; });
+    (rec.orderIds||[]).forEach(function(id){ seen[id]=rec.id; });
   });
   return seen;
 }
@@ -45832,7 +45864,7 @@ function ctrCheck(){
   var map=ctrOrderMap(), settled=ctrSettledIds(), issues=[], sums={ship:0,cod:0,fee:0,net:0};
   d.rows.forEach(function(r,i){
     var nid=ctrNormId(r.orderId);
-    r._nid=nid; r._order=map[nid]||null;
+    r._nid=nid; r._order=map['='+String(r.orderId||'').replace(/\s+/g,'').replace(/^#+/,'')]||map[nid]||null;
     sums.ship+=ctrNum(r.shipAmount); sums.cod+=ctrNum(r.cod);
     sums.fee+=ctrNum(r.fee); sums.net+=ctrNum(r.net);
     var tag='แถว / row '+(i+1)+' · '+(r.orderId||'—');
@@ -45848,7 +45880,11 @@ function ctrCheck(){
       return;
     }
     var o=r._order;
-    if(settled[nid]) issues.push({key:'dup:'+i,row:i,t:tag,msg:'ออเดอร์นี้เคลียร์ไปแล้วในใบ / already settled in '+settled[nid]});
+    if(settled[o.id]) issues.push({key:'dup:'+i,row:i,t:tag,msg:'ออเดอร์นี้เคลียร์ไปแล้วในใบ / already settled in '+settled[o.id]});
+    // The 2026 order was taken, but its four-digit twin of 2027 is settled: a second billing can hide here.
+    var twin=kpNoNew(o.id)?null:map['='+nid.replace(/\d+$/,function(d){return d.padStart(4,'0');})];
+    if(twin && settled[twin.id]) issues.push({key:'twin:'+i,row:i,t:tag,
+      msg:'ใช่ '+twin.id+' หรือเปล่า? ใบนั้นเคลียร์แล้วใน / could be '+twin.id+', already settled in '+settled[twin.id],fix:{type:'setid',row:i,vals:[twin.id]}});
     if(o.shipper && !ctrIsCT(o.shipper)) issues.push({key:'shipper:'+i,row:i,t:tag,msg:'ในระบบส่งโดย / our shipper is "'+(o.shipper||'—')+'" ไม่ใช่ CT'});
     var mySh=parseFloat(o.shipCost)||0;
     if(!mySh && !o.shipFree) issues.push({ key:'noship:'+i, row:i, t:tag,
@@ -51590,7 +51626,7 @@ function acDays(mk){
     d.driverList=Object.keys(d.drivers).sort().join(', ');
     d.modelList=Object.keys(d.models).map(function(c){ return d.models[c]; })
       .sort(function(a,b){ return b.qty-a.qty || (a.code<b.code?-1:1); });
-    d.orders.sort(function(a,b){ return a.id<b.id?-1:1; });
+    d.orders.sort(function(a,b){ return kpNoCmp(a.id,b.id); });
     return d;
   });
   // month totals per model
@@ -53189,7 +53225,7 @@ function acRenderData(){
    Verteilung kommt erst mit der Zählung. */
 (function(){
   if(typeof KP_TEST==='undefined' || !KP_TEST) return;
-  var LT_NODES=['staffList','stockItems','precutItems','containerLog','incomingItems','activeTours','orderCounters',
+  var LT_NODES=['staffList','stockItems','precutItems','containerLog','incomingItems','activeTours','orderCounters','orderNo2027',
                 'receiptCounter','soldOut','homeLoc','shipperLoc','handoverLoc','webCatalog','priceList','drivers'];
   var LT_OPEN={new:1,packing:1,ready:1,loaded:1,shipped:1};
   function strip(v){

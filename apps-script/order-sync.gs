@@ -56,6 +56,8 @@ function kpUpsert(order) {
   var N = KP_COLS.length;
   var vals = [];
   for (var c = 1; c <= N; c++) vals.push(kpCell(order, KP_COLS[c - 1]));
+  // Text, or the sheet reads 4-0005 or 4-2001 as a month and the row is never found again.
+  sh.getRange(target, 1).setNumberFormat('@');
   sh.getRange(target, 1, 1, N).setValues([vals]);
   kpSyncLines(ss, order);
   return { ok: true, action: row > 0 ? 'updated' : 'appended', row: target, tab: order.tab, orderNo: order.orderNo };
@@ -85,7 +87,9 @@ function kpSyncLines(ss, order) {
     return [month, dateVal, order.tab, order.orderNo, String(l.code || ''),
             l.cat || '', l.grade || '', parseInt(l.qty) || 0, Number(l.amount) || 0];
   });
-  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 9).setValues(rows);
+  var at = sh.getLastRow() + 1;
+  sh.getRange(at, 4, rows.length, 1).setNumberFormat('@');
+  sh.getRange(at, 1, rows.length, 9).setValues(rows);
 }
 
 // Last row that actually has an order (column A non-empty). Robust against
