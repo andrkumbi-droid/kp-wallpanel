@@ -11799,7 +11799,7 @@ function appRefresh(btn){
 // once by hand (the round KP button, bottom right).
 // Keep in step with BUILD in sw.js — that file's bytes must change too, otherwise the
 // browser never starts an update and the devices nobody touches stay on the old code.
-var KP_BUILD = 20270102002;
+var KP_BUILD = 20270102003;
 var _kpReloading = false;
 var _kpBannerBuild = 0, _kpBannerDismissed = 0;
 
@@ -25380,6 +25380,7 @@ function whConfirmChange(id){
   if(_plan){ Object.keys(_plan).forEach(function(W){ whRecWrite(o, W, _plan[W]); }); try{ whTryFinish(o); }catch(e){} }
   o._editTs=Date.now();
   syncOrders();ofRenderOrders();whRender();try{whRenderPacking();}catch(e){}try{mgRender();}catch(e){}
+  try{ sheetsSyncOrder(o); }catch(e){}
 }
 
 // WAREHOUSE
@@ -32091,9 +32092,35 @@ function kpFlatOrder(o){
     })
   };
 }
-function kpSheetSend(action, o){
+// A message that got lost (phone without signal, script busy) left the row on its old
+// status for good. It is sent again up to three times, each time with the order as it
+// is THEN; an order that is gone or renumbered by then is left alone.
+var _sheetRetryT={};
+function kpSheetRetry(id, n){
+  if(n>3) return;
+  clearTimeout(_sheetRetryT[id]);
+  _sheetRetryT[id]=setTimeout(function(){
+    delete _sheetRetryT[id];
+    var cur=(orders||[]).find(function(x){ return x.id===id; });
+    if(cur) kpSheetSend('upsert', cur, n);
+  }, [10000, 60000, 300000][n-1]);
+}
+// Status set by the warehouse (accepted, back to packing, back to new). In the first
+// seconds of a new order it waits: two messages at once could both add a row.
+function kpSheetSoon(o){
+  if(!o) return;
+  var id=o.id, age=Date.now()-(parseInt(o._editTs)||0);
+  if(age>=20000){ sheetsSyncOrder(o); return; }
+  setTimeout(function(){
+    var cur=(orders||[]).find(function(x){ return x.id===id; });
+    if(cur) sheetsSyncOrder(cur);
+  }, Math.min(20000, 20000-age));
+}
+function kpSheetSend(action, o, _try){
   try{
     if(!SHEETS_WEBAPP_URL || !o) return;
+    var _id=o.id;
+    clearTimeout(_sheetRetryT[_id]); delete _sheetRetryT[_id];   // this message is newer than the one waiting
     // Imports live in the sheet already, so we don't echo an untouched import back.
     // But once it's EDITED in the app (change-order/edit/status → editedBy set), the
     // app holds the newer version and MUST push it, or the sheet total goes stale.
@@ -32104,8 +32131,8 @@ function kpSheetSend(action, o){
       method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({ token:SHEETS_TOKEN, action:action, order:order })
     }).then(function(r){return r.json();})
-      .then(function(res){ console.log('Sheet '+action+':', res); })
-      .catch(function(err){ console.error('Sheet sync failed (non-blocking):', err); });
+      .then(function(res){ console.log('Sheet '+action+':', res); if(res && /^busy/.test(res.error||'')) throw new Error(res.error); })
+      .catch(function(err){ console.error('Sheet sync failed (non-blocking):', err); if(action==='upsert') kpSheetRetry(_id, (_try||0)+1); });
   }catch(err){ console.error('Sheet sync failed (non-blocking):', err); }
 }
 function sheetsSyncOrder(o){ kpSheetSend('upsert', o); }
@@ -34406,7 +34433,7 @@ function whBackToPacking(btn) {
     ord.status='packing'; addStatusLog(ord, 'packing', 'Warehouse'); auditStatus(id,_oldSt,'packing','Warehouse');
     whRestore(ord, _sn, _W, 'packing', _ph);
     addLog('Order '+kpNo(id)+' '+whName(_W)+' back to packing', '-');
-    whRender(); whRenderPacking(); ofRenderOrders(); syncOrders(); return;
+    whRender(); whRenderPacking(); ofRenderOrders(); syncOrders(); try{ kpSheetSoon(ord); }catch(e){} return;
   }
   ord.status = 'packing';
   addStatusLog(ord, 'packing', 'Warehouse');
@@ -34416,6 +34443,7 @@ function whBackToPacking(btn) {
   whRenderPacking();
   ofRenderOrders();
   syncOrders();
+  try{ kpSheetSoon(ord); }catch(e){}
 }
 
 function whBackToNew(btn) {
@@ -34437,6 +34465,7 @@ function whBackToNew(btn) {
   whRenderPacking();
   ofRenderOrders();
   syncOrders();
+  try{ kpSheetSoon(ord); }catch(e){}
 }
 
 function whDonePacking(btn) {
@@ -34532,6 +34561,7 @@ function whAcceptBtnSafe(btn) {
   whRender();
   ofRenderOrders();
   syncOrders();
+  try{ kpSheetSoon(ord); }catch(e){}
 }
 
 function whUnpackBtn(btn){whUnpack(btn.getAttribute('data-id'));}
